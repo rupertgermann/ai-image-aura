@@ -11,7 +11,7 @@ import { buildAutopilotLineageMetadata } from '../lineage/autopilotLineageMetada
 import { buildImageModelGenerateReferenceRunPlan } from '../image-models/ImageModelControls';
 import { mergeApiCostLedgers } from '../costs/apiCost';
 
-export const DEFAULT_AUTOPILOT_MAX_ITERATIONS = 4;
+export const DEFAULT_AUTOPILOT_MAX_ITERATIONS = 2;
 export const MAX_AUTOPILOT_ITERATIONS = 8;
 export const DEFAULT_AUTOPILOT_SATISFACTION_THRESHOLD = 90;
 
@@ -131,6 +131,7 @@ class DefaultAutopilotSession implements AutopilotSession {
                 const evaluation = await evaluate({
                     imageDataUrl,
                     goal: this.input.goal,
+                    startingPrompt: this.input.initialPrompt,
                     apiKey: reasoningApiKey,
                 }).catch((error: unknown): SatisfactionEvaluation => {
                     evaluationError = error instanceof Error ? error : new Error('Image evaluation failed');
@@ -200,8 +201,8 @@ class DefaultAutopilotSession implements AutopilotSession {
 
                 const refinement = await refine({
                     goal: this.input.goal,
-                    currentPrompt,
-                    feedback: evaluation.feedback,
+                    currentPrompt: runningBest.prompt,
+                    feedback: runningBest.feedback,
                     apiKey: reasoningApiKey,
                 });
                 runCostLedger = mergeApiCostLedgers(runCostLedger, refinement.costLedger);

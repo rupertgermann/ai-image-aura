@@ -19,7 +19,7 @@ describe('ArchiveManifest', () => {
                 aiEdit: { prompt: 'edit', imageModel: { slug: model } },
             } }),
             createLineageStep({ id: 'autopilot', stepType: 'autopilot-iteration', metadata: {
-                imageModel: { slug: model, controls }, reasoningModel: { slug: 'gpt-5.4' },
+                imageModel: { slug: model, controls }, reasoningModel: { slug: 'gpt-6-sol' },
             } }),
         ];
         expect(parseArchiveManifest({ version: 1, images: [image] }).images[0]).toMatchObject(image);

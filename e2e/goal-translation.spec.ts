@@ -15,7 +15,8 @@ for (const rejectFirst of [false, true]) {
             const request = route.request();
             const url = request.url();
             if (url === 'https://api.openai.com/v1/responses') {
-                const isTranslation = request.postData()?.includes('goal-prompt-translator.v1');
+                expect(request.postDataJSON().model).toBe('gpt-6.2-sol');
+                const isTranslation = request.postData()?.includes('goal-prompt-translator.v3');
                 if (isTranslation) {
                     translationRequests += 1;
                     expect(request.postData()).toContain(goal);

@@ -10,6 +10,7 @@ describe('SatisfactionEvaluator', () => {
         await expect(evaluator.evaluate({
             apiKey: 'test-key',
             goal: 'An editorial fashion photo',
+            startingPrompt: 'An editorial fashion photo outdoors',
             imageDataUrl: 'data:image/png;base64,abc',
         })).resolves.toEqual({
             score: 0,
@@ -40,6 +41,7 @@ describe('SatisfactionEvaluator', () => {
         await expect(evaluator.evaluate({
             apiKey: 'test-key',
             goal: 'A cinematic portrait',
+            startingPrompt: 'A cinematic portrait with a sign reading "WELCOME"',
             imageDataUrl: 'data:image/png;base64,abc',
         })).resolves.toMatchObject({
             score: 80,

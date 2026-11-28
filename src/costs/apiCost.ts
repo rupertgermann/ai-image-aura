@@ -39,6 +39,17 @@ const GPT_5_4_PRICING: ApiCostPricingSnapshot = {
     },
 };
 
+const GPT_6_2_SOL_PRICING: ApiCostPricingSnapshot = {
+    source: OPENAI_PRICING_SOURCE,
+    snapshotDate: '2026-11-28',
+    unit: 'per_1m_tokens',
+    ratesUsdPer1M: {
+        input: 2,
+        cachedInput: 0.1,
+        output: 10,
+    },
+};
+
 const GEMINI_FLASH_REASONING_PRICING: ApiCostPricingSnapshot = {
     source: GEMINI_PRICING_SOURCE,
     snapshotDate: API_COST_PRICING_SNAPSHOT_DATE,
@@ -291,11 +302,12 @@ function buildOpenAiReasoningLineItem(input: BuildReasoningCostLedgerInput): Api
         });
     }
 
+    const pricing = input.model === 'gpt-6.2-sol' ? GPT_6_2_SOL_PRICING : GPT_5_4_PRICING;
     const billableInputTokens = Math.max(0, usage.inputTokens - usage.cachedInputTokens);
     const amountUsd = calculateTokenCost([
-        [billableInputTokens, GPT_5_4_PRICING.ratesUsdPer1M.input],
-        [usage.cachedInputTokens, GPT_5_4_PRICING.ratesUsdPer1M.cachedInput],
-        [usage.outputTokens, GPT_5_4_PRICING.ratesUsdPer1M.output],
+        [billableInputTokens, pricing.ratesUsdPer1M.input],
+        [usage.cachedInputTokens, pricing.ratesUsdPer1M.cachedInput],
+        [usage.outputTokens, pricing.ratesUsdPer1M.output],
     ]);
 
     return createCalculatedLineItem({
@@ -311,7 +323,7 @@ function buildOpenAiReasoningLineItem(input: BuildReasoningCostLedgerInput): Api
             outputTokens: usage.outputTokens,
             totalTokens: usage.totalTokens,
         },
-        pricing: GPT_5_4_PRICING,
+        pricing,
     });
 }
 

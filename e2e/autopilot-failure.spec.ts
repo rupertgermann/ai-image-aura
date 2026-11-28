@@ -9,6 +9,8 @@ test('the Autopilot summary follows its result when runs fail or replace it', as
     let firstRun = true;
     let imageRequests = 0;
     let evaluations = 0;
+    const refinementRequests: string[] = [];
+    const bestFeedback = 'Sharpen the square edges.';
     let releaseImage = () => {};
     const imageReady = new Promise<void>((resolve) => { releaseImage = resolve; });
     await context.route('**/*', async (route) => {
@@ -20,9 +22,16 @@ test('the Autopilot summary follows its result when runs fail or replace it', as
                 await route.fulfill({ json: { data: [{ b64_json: imageBase64 }] } });
             }
         } else if (url === 'https://api.openai.com/v1/responses') {
-            const evaluation = route.request().postData()?.includes('satisfaction-evaluator.v1');
+            const request = route.request();
+            const evaluation = request.postData()?.includes('satisfaction-evaluator.v2');
+            if (evaluation && firstRun) {
+                expect(request.postDataJSON().input[1].content[0].text).toContain(`Starting prompt:\n${prompt}`);
+            }
+            if (!evaluation && firstRun) {
+                refinementRequests.push(request.postDataJSON().input[1].content[0].text);
+            }
             const outputText = evaluation
-                ? JSON.stringify({ score: firstRun ? (++evaluations === 1 ? 80 : 20) : 100, feedback: ['Keep the squares.'] })
+                ? JSON.stringify({ score: firstRun ? (++evaluations === 1 ? 80 : 20) : 100, feedback: [evaluations === 1 ? bestFeedback : 'Restore the missing square.'] })
                 : 'Four colorful squares';
             await route.fulfill({ json: { output_text: outputText } });
         } else if (new URL(url).origin === baseURL) {
@@ -59,6 +68,9 @@ test('the Autopilot summary follows its result when runs fail or replace it', as
         releaseImage();
     }
     await expect(summary).toBeVisible();
+    const bestRefinement = `Goal:\nKeep four colored squares\n\nCurrent prompt:\n${prompt}\n\nFeedback:\n- ${bestFeedback}`;
+    expect(refinementRequests).toEqual([bestRefinement, bestRefinement]);
+    await testInfo.attach('refinement-requests', { body: JSON.stringify(refinementRequests, null, 2), contentType: 'application/json' });
     firstRun = false;
 
     failImage = true;
@@ -295,6 +307,8 @@ for (const failedIteration of [1, 2]) {
 
 test('Autopilot preserves non-default controls and the next manual batch', async ({ page, context, baseURL }, testInfo) => {
     const requests: Record<string, unknown>[] = [];
+    const originalPrompt = 'Autopilot control snapshot';
+    const refinedPrompt = 'Four colored squares with cleaner edges';
     await context.route('**/*', async (route) => {
         const request = route.request();
         if (request.url() === 'https://api.openai.com/v1/images/generations') {
@@ -302,7 +316,11 @@ test('Autopilot preserves non-default controls and the next manual batch', async
             requests.push(body);
             await route.fulfill({ json: { data: Array.from({ length: body.n }, () => ({ b64_json: imageBase64 })) } });
         } else if (request.url() === 'https://api.openai.com/v1/responses') {
-            await route.fulfill({ json: { output_text: JSON.stringify({ score: 100, feedback: ['Matches the goal.'] }) } });
+            const evaluation = request.postData()?.includes('satisfaction-evaluator.v2');
+            const outputText = evaluation
+                ? JSON.stringify({ score: 80, feedback: ['Sharpen the square edges.'] })
+                : refinedPrompt;
+            await route.fulfill({ json: { output_text: outputText } });
         } else if (new URL(request.url()).origin === baseURL) await route.continue();
         else await route.abort();
     });
@@ -313,7 +331,7 @@ test('Autopilot preserves non-default controls and the next manual batch', async
     await page.locator('section').filter({ has: page.getByRole('heading', { name: 'OpenAI API Key', exact: true }) })
         .getByRole('button', { name: 'Save key', exact: true }).click();
     await navigation.getByRole('button', { name: 'Generate', exact: true }).click();
-    await page.getByLabel('Prompt', { exact: true }).fill('Autopilot control snapshot');
+    await page.getByLabel('Prompt', { exact: true }).fill(originalPrompt);
     await page.getByLabel('QUALITY', { exact: true }).selectOption('high');
     await page.getByLabel('SIZE', { exact: true }).selectOption('1536x1024');
     await page.getByLabel('BACKGROUND', { exact: true }).selectOption('transparent');
@@ -323,8 +341,11 @@ test('Autopilot preserves non-default controls and the next manual batch', async
     await page.getByRole('button', { name: 'Run Autopilot', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm Run', exact: true }).click();
     await expect(page.getByText('Best Autopilot Result: iteration 1', { exact: true })).toBeVisible();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ n: 1, quality: 'high', size: '1536x1024', background: 'transparent' });
+    const autopilotControls = { n: 1, quality: 'high', size: '1536x1024', background: 'transparent' };
+    expect(requests).toMatchObject([
+        { ...autopilotControls, prompt: originalPrompt },
+        { ...autopilotControls, prompt: refinedPrompt },
+    ]);
     await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Single Shot', exact: true }).click();
@@ -337,8 +358,8 @@ test('Autopilot preserves non-default controls and the next manual batch', async
     await page.getByLabel('Prompt', { exact: true }).fill('Manual control snapshot');
     await page.getByRole('button', { name: 'Generate 3 images', exact: true }).click();
     await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(3);
-    expect(requests).toHaveLength(2);
-    expect(requests[1]).toMatchObject({ n: 3, quality: 'high', size: '1536x1024', background: 'transparent' });
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toMatchObject({ ...autopilotControls, n: 3 });
     await page.getByLabel('Prompt', { exact: true }).fill('Later draft');
     await page.getByLabel('QUALITY', { exact: true }).selectOption('low');
     await page.getByLabel('SIZE', { exact: true }).selectOption('1024x1536');

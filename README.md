@@ -135,7 +135,7 @@ The Generate view supports:
 - [Image model](#supported-models) selection directly in Generate
 - Mode toggle between `Single Shot` and `Autopilot`
 - Free-form text prompts plus example prompt presets
-- Goal-to-prompt translation for Autopilot mode
+- Optional goal-to-prompt translation via `Create starting prompt`
 - [Reasoning model](#supported-models) selection in Autopilot mode
 - GPT Image quality options: `low`, `medium`, `high`, `xhigh`, `max`, `auto` (default: `medium`)
 - GPT Image size options: `auto`, `1024x1024`, `1536x1024`, `1024x1536`
@@ -149,7 +149,7 @@ The Generate view supports:
 - `Qwen Image 2.1` batch size options: `1`, `2`, `3`, `4`
 - `FLUX.2 klein 4B` aspect ratios: `1:1`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9`, `9:16`; resolution options: `1K`, `2K`; batch size options: `1`, `2`, `3`, `4`
 - Style, lighting, and palette modifiers that are merged into the request prompt
-- Configurable Autopilot iteration count from `1` to `8`
+- Configurable Autopilot iteration limit from `1` to `8` (default `2`, including the first image)
 - Configurable Autopilot satisfaction threshold from `50` to `100`
 - Cost disclosure and confirmation before each Autopilot run, including the selected image and reasoning models
 - Live Autopilot progress, best-iteration highlighting, and stopping after the current iteration
@@ -171,7 +171,7 @@ Batch runs request multiple images per generation. `Nano Banana Pro` fans batch 
 
 Saved Generate results use the provider-run reference image snapshot, so archive metadata and lineage reflect the exact images sent to the model even if the visible reference collection changes later.
 
-Autopilot reuses the current image model settings and provider-used reference snapshot for every iteration, evaluates results against the goal with the selected reasoning model, refines the prompt between iterations, and keeps the best-scoring result as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. With `Qwen Image 2.1` or `FLUX.2 klein 4B`, image inference has no API charge; the selected OpenAI or Google reasoning model may still incur a charge.
+Autopilot starts with the prompt in Generate and reuses the image settings and references for every iteration. It scores each image against the goal and uses the best-scoring image's prompt and feedback for any refinement. It keeps that best image as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. With `Qwen Image 2.1` or `FLUX.2 klein 4B`, image inference has no API charge, and the selected OpenAI or Google reasoning model may still incur a charge.
 
 Flare is the default image model. Flare and Sunburst share quality, size, background, batch, streaming-preview, and transform-mask controls. Archive images and lineage keep their original model labels. When you reopen a draft or replay a step from GPT Image 2.5, AURA selects the current version of the same variant and restores the compatible controls. GPT Image 2 uses the current Flare for replay. Saved `gpt-5.4` and `gpt-6-sol` reasoning preferences fall back to GPT-6.2 Sol.
 

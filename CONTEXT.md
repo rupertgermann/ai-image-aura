@@ -46,7 +46,7 @@ The model Autopilot uses for its language/vision steps — goal-to-prompt
 translation, satisfaction evaluation (which looks at the generated image), and
 prompt refinement. Selected **independently of the image model**.
 
-Current values: `gpt-6-sol` (OpenAI), `gemini-2.5-flash` (Google).
+Current values: `gpt-6.2-sol` (OpenAI), `gemini-2.5-flash` (Google).
 
 - Not the same thing as the **image model**. An Autopilot run pairs one image
   model with one reasoning model; they may belong to different providers.
