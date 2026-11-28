@@ -33,7 +33,7 @@ The app includes Generate, Archive, Editor, and Settings views. It runs locally 
 
 | Provider | Image models | Autopilot reasoning |
 |----------|--------------|---------------------|
-| OpenAI | GPT Image 2.6 Flare (`gpt-image-2.6-flare`), GPT Image 2.6 Sunburst (`gpt-image-2.6-sunburst`) | GPT 6 Sol (`gpt-6-sol`) |
+| OpenAI | GPT Image 2.6 Flare (`gpt-image-2.6-flare`), GPT Image 2.6 Sunburst (`gpt-image-2.6-sunburst`) | GPT-6.2 Sol (`gpt-6.2-sol`) |
 | Google | Nano Banana Pro (`nano-banana-pro`) | Gemini 2.5 Flash (`gemini-2.5-flash`) |
 | User-run server | Qwen Image 2.1 (`qwen-image-2.1`), FLUX.2 klein 4B (`flux-2-klein-4b`) | Uses a configured OpenAI or Google reasoning provider |
 
@@ -117,6 +117,9 @@ If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap
 - `npm run audit:fix`
   Applies lockfile-only audit remediations for transitive vulnerabilities.
 
+- `npm run test:e2e`
+  Runs the Playwright browser E2E suite. See [Browser E2E test](#browser-e2e-test).
+
 - `npm run preview`
   Serves the production build locally with Vite preview.
 
@@ -162,15 +165,15 @@ The Generate view supports:
 - Actual parameter panels show provider-reported values and measured elapsed time. Unavailable values are omitted.
 - Save-to-archive, download, and clear-result actions
 
-Prompt-only GPT Image generations use the OpenAI generations endpoint. GPT Image requests with reference images use the OpenAI edits endpoint so the request can include uploaded image inputs. `Nano Banana Pro` generation and reference-guided generation use Google Gemini `generateContent` requests with text and inline image parts. `Qwen Image 2.1` uses the local server's OpenAI-compatible image generations and edits endpoints. For Transparent background, AURA adds Qwen's RGBA wording to the request prompt while keeping the saved prompt unchanged; PNG results preserve any alpha channel the model returns.
+Prompt-only GPT Image generations use the OpenAI generations endpoint. GPT Image requests with reference images use the OpenAI edits endpoint so the request can include uploaded image inputs. `Nano Banana Pro` generation and reference-guided generation use Google Gemini `generateContent` requests with text and inline image parts. `Qwen Image 2.1` and `FLUX.2 klein 4B` use the local server's OpenAI-compatible image generations and edits endpoints. For Transparent background, AURA adds Qwen's RGBA wording to the request prompt while keeping the saved prompt unchanged; PNG results preserve any alpha channel the model returns.
 
-Batch runs request multiple images per generation. `Nano Banana Pro` fans batch requests out into parallel `generateContent` calls so a failed slot stays isolated while the rest of the batch succeeds. `Qwen Image 2.1` requests the whole batch in one local call, so a failed call marks every slot failed.
+Batch runs request multiple images per generation. `Nano Banana Pro` fans batch requests out into parallel `generateContent` calls so a failed slot stays isolated while the rest of the batch succeeds. `Qwen Image 2.1` and `FLUX.2 klein 4B` request the whole batch in one local call, so a failed call marks every slot failed.
 
 Saved Generate results use the provider-run reference image snapshot, so archive metadata and lineage reflect the exact images sent to the model even if the visible reference collection changes later.
 
-Autopilot reuses the current image model settings and provider-used reference snapshot for every iteration, evaluates results against the goal with the selected reasoning model, refines the prompt between iterations, and keeps the best-scoring result as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. With `Qwen Image 2.1`, image inference has no API charge; the selected OpenAI or Google reasoning model may still incur a charge.
+Autopilot reuses the current image model settings and provider-used reference snapshot for every iteration, evaluates results against the goal with the selected reasoning model, refines the prompt between iterations, and keeps the best-scoring result as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. With `Qwen Image 2.1` or `FLUX.2 klein 4B`, image inference has no API charge; the selected OpenAI or Google reasoning model may still incur a charge.
 
-Flare is the default image model. Flare and Sunburst share quality, size, background, batch, streaming-preview, and transform-mask controls. Archive images and lineage keep their original model labels. When you reopen a draft or replay a step from GPT Image 2.5, AURA selects the current version of the same variant and restores the compatible controls. GPT Image 2 uses the current Flare for replay. Saved `gpt-5.4` reasoning preferences fall back to GPT 6 Sol.
+Flare is the default image model. Flare and Sunburst share quality, size, background, batch, streaming-preview, and transform-mask controls. Archive images and lineage keep their original model labels. When you reopen a draft or replay a step from GPT Image 2.5, AURA selects the current version of the same variant and restores the compatible controls. GPT Image 2 uses the current Flare for replay. Saved `gpt-5.4` and `gpt-6-sol` reasoning preferences fall back to GPT-6.2 Sol.
 
 ### Archive
 
@@ -214,7 +217,7 @@ The Editor view supports:
 - AI transforms targeted to selected visible non-base layers, or to the whole visible composition when no editable layer is selected
 - AI transform requests separate the editable source image, composition context, and optional user reference images before provider mapping
 - Transform-mask painting with brush and eraser tools and an adjustable brush size for models that support masked edits
-- `Qwen Image 2.1` AI transforms send the target, composition context, then references (up to ten images total); its mask controls are hidden
+- `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total); their mask controls are hidden
 - AI result layers inserted non-destructively above the targeted layer selection
 - Optional visual context reference images for edit guidance through file picker, drag-and-drop, or clipboard paste
 - Unsaved editor drafts persisted per archive image
@@ -246,14 +249,14 @@ The sidebar includes a collapsible navigation rail and a light/dark mode toggle.
 The application is designed as a local-first web app.
 
 - Provider API keys and the Local server URL are stored in browser `localStorage`
-- View state, generation drafts, model-specific generation settings, Autopilot settings, archive search, archive favorites filter, completion notification preference, and the last editor image ID are stored in browser `localStorage`
+- View state, theme, sidebar collapsed state, generation drafts, model-specific generation settings, Autopilot settings, archive search, archive favorites filter, completion notification preference, and the last editor image ID are stored in browser `localStorage`
 - Current generated batch results, transferred reference payloads, and editor drafts are stored in IndexedDB via `idb-keyval`; older editor drafts migrate from `localStorage` when opened
 - Archive image metadata is stored in a browser-local SQLite database via SQLocal
 - Qwen archive metadata includes its model, aspect ratio, resolution, background, and requested dimensions
 - Layer stack metadata is stored with archive image metadata in SQLocal
 - Flattened images, reference images, and per-layer image assets are stored in IndexedDB via `idb-keyval`
 - Lineage metadata, including typed Generate, Editor, Autopilot, transform-mask, and actual-parameter metadata, is stored in a browser-local SQLite database via SQLocal
-- Favorite flags are stored with archive image metadata in SQLocal
+- Favorite flags and API cost ledgers are stored with archive image metadata in SQLocal
 - Archive ZIP bundles contain image files, reference files, layer asset files, `archive-manifest.json`, and `lineage-manifest.json`
 - Archive import, export, delete, copy, and metadata recovery flows share the same archive manifest and asset ownership language
 
@@ -276,7 +279,7 @@ The app calls provider APIs directly from the browser.
 - Single-image OpenAI generations can stream partial-image previews when the model supports it
 - Editor AI transforms can include a painted mask for models that support masked edits
 - Image responses are consumed as base64 payloads and converted into browser-safe data URLs for preview and persistence
-- Actual generation parameters contain only values reported by the provider or measured by AURA; Qwen runs record elapsed time only
+- Actual generation parameters contain only values reported by the provider or measured by AURA; local server runs record elapsed time only
 
 ## Browser E2E test
 
@@ -286,12 +289,16 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The single Chromium test configures a fake OpenAI key in Settings, generates the
-known `e2e/fixtures/four-colors.png`, saves through the UI, reloads, and reopens
-it in Archive. It verifies the restored pixels, prompt, and Image model against
-fixed expectations. Only provider HTTP responses are mocked; SQLocal, OPFS and
-IndexedDB run normally in a fresh browser context with no personal data.
-Unexpected external requests are blocked, so no paid API calls are made.
+The Chromium suite in `e2e/` has one spec file per workflow: generate, save and
+reload; session restoration; Autopilot goal translation and failures; Editor
+adjustments, drafts, mask import, and rotated-layer transforms; archive download
+and manifest recovery; lineage replay; provider errors; Settings key removal;
+themes and contrast; and UI motion. `generate-save-reload.spec.ts` configures a
+fake OpenAI key, generates the known `e2e/fixtures/four-colors.png`, saves through
+the UI, reloads, and verifies the restored pixels, prompt, and Image model in
+Archive. Only provider HTTP responses are mocked; SQLocal, OPFS and IndexedDB run
+normally in a fresh browser context with no personal data. Unexpected external
+requests are blocked, so no paid API calls are made.
 
 Playwright starts and stops its own temporary Vite instance at
 `http://127.0.0.1:5183`. Port 5183 must be free: the runner refuses to reuse an
@@ -299,7 +306,7 @@ existing server or switch ports. Existing development and preview instances are
 unaffected. `npm run typecheck` includes the E2E files; `npm test` collects only
 `src/**/*.test.ts`.
 
-Each successful run retains `trace.zip` and `restored-image.png` in the test's
+Every test records a trace. Each run retains `trace.zip`, plus `restored-image.png` for the save-and-reload test, in the test's
 subdirectory under ignored `test-results/`. The screenshot shows the reopened
 archive detail after reload. Inspect the trace with
 `npx playwright show-trace test-results/<test-directory>/trace.zip`.
@@ -324,6 +331,7 @@ src/
   archive/         Archive storage, ZIP export/import helpers, and archive controllers
   autopilot/       Autopilot orchestration and reasoning-model helper modules
   components/      Reusable UI components and modals
+  costs/           API cost pricing and per-image cost ledgers
   db/              SQLocal bootstrap and persistence types
   download/        Local download helpers for images and ZIP bundles
   editor/          Canvas editing, editor sessions, and save flows
@@ -336,18 +344,24 @@ src/
   services/        IndexedDB-backed storage adapters
   utils/           Provider model constants, OpenAI helpers, and file conversion helpers
   views/           Generate, Archive, Editor, and Settings views
+e2e/               Playwright browser tests and fixtures
+scripts/           Local server setup, workflow verification, and benchmark scripts
 docs/
   agents/          Agent workflow instructions
   screens/         App screenshots
+  wiki/            Generation design and verification notes
+  index.html       Project website served by GitHub Pages
   DESIGN.md
-  product-polish-validation.md
+  state-machines.md
 ```
 
 ## Documentation
 
 - `CONTEXT.md` defines the repo's domain vocabulary for image models, providers, lineage, and layered editor concepts
 - `docs/DESIGN.md` defines the Telepathic Instruments-inspired visual design language used by the app
-- `docs/product-polish-validation.md` records the product-polish browser checks and their limits
+- `docs/state-machines.md` inventories the app's stateful workflows and the code that owns each transition
+- `docs/wiki/` holds generation design and verification notes
+- `docs/index.html` is the project website, published at https://rupertgermann.github.io/ai-image-aura/
 - `docs/agents/` contains issue-tracking, triage, and domain-documentation instructions
 
 ## License
