@@ -2,13 +2,16 @@ import type { ReasoningClient } from './ReasoningClient';
 import { buildReasoningCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
 
-export const PROMPT_REFINER_PROMPT_VERSION = 'prompt-refiner.v1';
+export const PROMPT_REFINER_PROMPT_VERSION = 'prompt-refiner.v3';
 
 export const PROMPT_REFINER_SYSTEM_PROMPT = [
     `Version: ${PROMPT_REFINER_PROMPT_VERSION}`,
-    'You refine image generation prompts using critique feedback.',
-    'Return a single improved prompt and nothing else.',
-    'Keep the prompt concrete, visually specific, and ready for direct image generation.',
+    'Revise the current image prompt with the smallest changes needed to fix the specific visual problems identified in the feedback.',
+    'Follow the user\'s goal and preserve the intended subject, composition, counts, and exclusions outside the requested correction.',
+    'Put required on-image text in quotation marks verbatim. Preserve its specified placement and typography, and exclude extra text when exact wording is requested.',
+    'Preserve the numbered reference images and their assigned roles. Name the image and its role together when the mapping is known.',
+    'If the feedback offers no concrete correction consistent with the goal, return the current prompt unchanged.',
+    'Return only the image prompt.',
 ].join('\n');
 
 export interface PromptRefiner {

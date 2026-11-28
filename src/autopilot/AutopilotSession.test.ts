@@ -3,7 +3,7 @@ import { createAutopilotSession } from './AutopilotSession';
 import type { LineageMetadataPort, LineageStep } from '../lineage/LineageStore';
 import { createLineageStore, type LineageStore } from '../lineage/LineageStore';
 import type { GenerateImageInput, GenerateImageSettings } from '../image-workflow/ImageWorkflow';
-import { GEMINI_FLASH_REASONING_MODEL, OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
+import { GEMINI_FLASH_REASONING_MODEL, OPENAI_IMAGE_MODEL, OPENAI_RESPONSES_MODEL } from '../utils/openaiModels';
 import { buildReasoningCostLedger, calculateApiCostTotals } from '../costs/apiCost';
 import type { ApiCostLedger, ApiCostLineItem } from '../db/types';
 
@@ -132,7 +132,7 @@ describe('AutopilotSession', () => {
     it('includes initial reasoning costs in the final best iteration total', async () => {
         const lineage = createStore();
         const initialCostLedger = buildReasoningCostLedger({
-            provider: 'openai', model: 'gpt-6-sol', operation: 'goal-translation', label: 'Goal translation',
+            provider: 'openai', model: OPENAI_RESPONSES_MODEL, operation: 'goal-translation', label: 'Goal translation',
             usage: { input_tokens: 100, output_tokens: 20 },
         });
         const imageCostLedger = createCostLedger(createCostItem('image-generation', 0.04));
@@ -161,7 +161,7 @@ describe('AutopilotSession', () => {
             'image-generation',
             'satisfaction-evaluation',
         ]);
-        expect(calculateApiCostTotals(result.bestIteration?.costLedger).totalUsd).toBeCloseTo(0.045825);
+        expect(calculateApiCostTotals(result.bestIteration?.costLedger).totalUsd).toBeCloseTo(0.04395, 6);
         expect(result.iterations[0]?.costLedger?.items.map((item) => item.operation)).toEqual([
             'image-generation',
             'satisfaction-evaluation',
@@ -423,7 +423,7 @@ function createCostItem(id: string, amountUsd: number): ApiCostLineItem {
         kind: id === 'image-generation' ? 'image-generation' : 'reasoning',
         operation: id,
         provider: 'openai',
-        model: id === 'image-generation' ? OPENAI_IMAGE_MODEL : 'gpt-6-sol',
+        model: id === 'image-generation' ? OPENAI_IMAGE_MODEL : OPENAI_RESPONSES_MODEL,
         label: id,
         status: 'calculated',
         currency: 'USD',

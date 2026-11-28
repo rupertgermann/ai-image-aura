@@ -23,7 +23,7 @@ export const NANO_BANANA_PRO_IMAGE_MODEL = 'nano-banana-pro';
 export const QWEN_IMAGE_2_1_IMAGE_MODEL = 'qwen-image-2.1';
 export const FLUX_2_KLEIN_4B_IMAGE_MODEL = 'flux-2-klein-4b';
 export const DEFAULT_IMAGE_MODEL = OPENAI_IMAGE_MODEL;
-export const OPENAI_RESPONSES_MODEL = 'gpt-6-sol';
+export const OPENAI_RESPONSES_MODEL = 'gpt-6.2-sol';
 export const GEMINI_FLASH_REASONING_MODEL = 'gemini-2.5-flash';
 
 export type NanoBananaAspectRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9';
@@ -157,7 +157,7 @@ export const REASONING_MODEL_REGISTRY = {
         slug: OPENAI_RESPONSES_MODEL,
         provider: OPENAI_PROVIDER,
         apiModel: OPENAI_RESPONSES_MODEL,
-        label: 'GPT 6 Sol',
+        label: 'GPT-6.2 Sol',
         endpoint: 'https://api.openai.com/v1/responses',
     },
     [GEMINI_FLASH_REASONING_MODEL]: {
@@ -170,6 +170,7 @@ export const REASONING_MODEL_REGISTRY = {
 } as const satisfies Record<string, ReasoningModelConfig>;
 
 export type ReasoningModelSlug = keyof typeof REASONING_MODEL_REGISTRY;
+export type StoredReasoningModelSlug = ReasoningModelSlug | 'gpt-5.4' | 'gpt-6-sol';
 
 export function resolveImageModelConfig(slug: string = DEFAULT_IMAGE_MODEL): ImageModelConfig {
     if (!isImageModelSlug(slug)) {
@@ -193,6 +194,10 @@ export function resolveReasoningModelConfig(slug: string = OPENAI_RESPONSES_MODE
 
 export function isReasoningModelSlug(value: unknown): value is ReasoningModelSlug {
     return typeof value === 'string' && Object.prototype.hasOwnProperty.call(REASONING_MODEL_REGISTRY, value);
+}
+
+export function isStoredReasoningModelSlug(value: unknown): value is StoredReasoningModelSlug {
+    return isReasoningModelSlug(value) || value === 'gpt-5.4' || value === 'gpt-6-sol';
 }
 
 export function sanitizeReasoningModel(value: unknown): ReasoningModelSlug {

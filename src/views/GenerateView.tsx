@@ -377,7 +377,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         />
                         {isAutopilotMode && (
                             <p className="field-relationship-note">
-                                Autopilot starts with this prompt, then scores and refines each result against the goal below.
+                                Autopilot uses this prompt for the first image. Create starting prompt is optional.
                             </p>
                         )}
                     </div>
@@ -433,7 +433,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     Creating a starting prompt. Prompt and goal editing will resume when it finishes.
                                 </p>}
                                 <p className="field-relationship-note">
-                                    Autopilot checks each image against your goal. It uses the starting prompt to generate the first image.
+                                    Autopilot scores each image against your goal and refines the prompt of the best result so far.
                                 </p>
                             </div>
 

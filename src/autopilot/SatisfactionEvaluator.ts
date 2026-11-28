@@ -2,7 +2,7 @@ import type { ReasoningClient } from './ReasoningClient';
 import { buildReasoningCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
 
-export const SATISFACTION_EVALUATOR_PROMPT_VERSION = 'satisfaction-evaluator.v1';
+export const SATISFACTION_EVALUATOR_PROMPT_VERSION = 'satisfaction-evaluator.v2';
 
 export const SATISFACTION_EVALUATOR_SYSTEM_PROMPT = [
     `Version: ${SATISFACTION_EVALUATOR_PROMPT_VERSION}`,
@@ -13,6 +13,7 @@ export const SATISFACTION_EVALUATOR_SYSTEM_PROMPT = [
     '- score must be an integer from 0 to 100',
     '- feedback must contain 1 to 4 specific, visual, actionable sentences',
     '- focus on observable mismatches between the image and the goal',
+    '- check required on-image text from the goal or starting prompt for exact spelling and legibility. Use the goal if they conflict. Lower the score and report missing, misspelled, or unreadable text.',
     '- do not include markdown fences or commentary outside the JSON',
 ].join('\n');
 
@@ -28,7 +29,7 @@ export interface SatisfactionEvaluation {
 }
 
 export interface SatisfactionEvaluator {
-    evaluate(input: { imageDataUrl: string; goal: string; apiKey: string }): Promise<SatisfactionEvaluation>;
+    evaluate(input: { imageDataUrl: string; goal: string; startingPrompt: string; apiKey: string }): Promise<SatisfactionEvaluation>;
 }
 
 export function createSatisfactionEvaluator(client: ReasoningClient): SatisfactionEvaluator {
@@ -37,7 +38,7 @@ export function createSatisfactionEvaluator(client: ReasoningClient): Satisfacti
             const response = await client.createResponse({
                 apiKey: input.apiKey,
                 systemPrompt: SATISFACTION_EVALUATOR_SYSTEM_PROMPT,
-                userText: `Goal:\n${input.goal.trim()}\n\nEvaluate how well the image satisfies this goal.`,
+                userText: `Goal:\n${input.goal.trim()}\n\nStarting prompt:\n${input.startingPrompt.trim()}`,
                 imageDataUrl: input.imageDataUrl,
                 responseSchema: {
                     type: 'object',

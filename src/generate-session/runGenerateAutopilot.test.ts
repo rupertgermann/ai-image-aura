@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runGenerateAutopilot } from './runGenerateAutopilot';
 import { createAutopilotSession } from '../autopilot/AutopilotSession';
-import { NANO_BANANA_PRO_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL } from '../utils/openaiModels';
+import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_RESPONSES_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL } from '../utils/openaiModels';
 import type { GenerateImageInput } from '../image-workflow/ImageWorkflow';
 import { createLineageStore, type LineageStep, type SaveLineageStepInput } from '../lineage/LineageStore';
 import type { ApiCostLedger } from '../db/types';
@@ -346,7 +346,7 @@ describe('runGenerateAutopilot', () => {
             goal: 'A paper crane',
             imageCredential: 'http://127.0.0.1:1234',
             getProviderCredential: () => 'hosted-reasoning-key',
-            reasoningModel: 'gpt-6-sol',
+            reasoningModel: OPENAI_RESPONSES_MODEL,
             draft: {
                 ...DEFAULT_GENERATE_DRAFT,
                 model: QWEN_IMAGE_2_1_IMAGE_MODEL,
@@ -389,9 +389,9 @@ describe('runGenerateAutopilot', () => {
             }),
         }));
         expect(calculateApiCostTotals(outcome.result.bestIteration?.costLedger)).toMatchObject({
-            totalUsd: 0.003,
+            totalUsd: 0.0022,
             imageGenerationTotalUsd: 0,
-            reasoningTotalUsd: 0.003,
+            reasoningTotalUsd: 0.0022,
         });
         expect(outcome.batch).toEqual(expect.objectContaining({
             draft: expect.objectContaining({
@@ -403,7 +403,7 @@ describe('runGenerateAutopilot', () => {
             results: [expect.objectContaining({ costLedger: expect.objectContaining({
                 items: expect.arrayContaining([
                     expect.objectContaining({ provider: 'local', amountUsd: 0 }),
-                    expect.objectContaining({ provider: 'openai', amountUsd: 0.003 }),
+                    expect.objectContaining({ provider: 'openai', amountUsd: 0.0022 }),
                 ]),
             }) })],
         }));

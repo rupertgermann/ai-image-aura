@@ -28,7 +28,7 @@ describe('openAiResponsesClient', () => {
 
             const body = JSON.parse(String(request.body));
             expect(body).toEqual({
-                model: 'gpt-6-sol',
+                model: 'gpt-6.2-sol',
                 input: [
                     {
                         role: 'system',

@@ -1,4 +1,4 @@
-import { isStoredImageModelSlug, isReasoningModelSlug } from '../utils/openaiModels';
+import { isStoredImageModelSlug, isStoredReasoningModelSlug } from '../utils/openaiModels';
 import type { LineageStepType } from './types';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 
@@ -253,12 +253,12 @@ function validateReasoningModel(value: unknown) {
         return;
     }
 
-    if (typeof value === 'string' && (isReasoningModelSlug(value) || value === 'gpt-5.4')) {
+    if (isStoredReasoningModelSlug(value)) {
         return;
     }
 
     const reasoningModel = requireRecord(value, 'lineage reasoningModel');
-    if (!isReasoningModelSlug(reasoningModel.slug) && reasoningModel.slug !== 'gpt-5.4') {
+    if (!isStoredReasoningModelSlug(reasoningModel.slug)) {
         throw new Error('Invalid lineage reasoningModel slug');
     }
 }

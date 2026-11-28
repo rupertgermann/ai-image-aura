@@ -43,9 +43,10 @@ describe('openaiModels image registry', () => {
     });
 
     it('sanitizes retired or invalid reasoning preferences without changing active choices', () => {
-        expect(sanitizeReasoningModel('gpt-5.4')).toBe('gpt-6-sol');
-        expect(sanitizeReasoningModel('unknown-model')).toBe('gpt-6-sol');
-        expect(sanitizeReasoningModel(null)).toBe('gpt-6-sol');
+        expect(sanitizeReasoningModel('gpt-5.4')).toBe('gpt-6.2-sol');
+        expect(sanitizeReasoningModel('gpt-6-sol')).toBe('gpt-6.2-sol');
+        expect(sanitizeReasoningModel('unknown-model')).toBe('gpt-6.2-sol');
+        expect(sanitizeReasoningModel(null)).toBe('gpt-6.2-sol');
         expect(sanitizeReasoningModel(GEMINI_FLASH_REASONING_MODEL)).toBe(GEMINI_FLASH_REASONING_MODEL);
         expect(sanitizeReasoningModel(OPENAI_RESPONSES_MODEL)).toBe(OPENAI_RESPONSES_MODEL);
     });

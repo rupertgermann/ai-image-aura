@@ -163,7 +163,7 @@ async function autopilot(browser, kind) {
     });
     await page.route('https://api.openai.com/v1/responses', route => {
       const request = route.request().postDataJSON();
-      const isEvaluation = JSON.stringify(request).includes('satisfaction-evaluator.v1');
+      const isEvaluation = JSON.stringify(request).includes('satisfaction-evaluator.v2');
       const outputText = isEvaluation
         ? JSON.stringify({ score: [70, 40, 20][evaluations++], feedback: ['Make the image closer to the goal.'] })
         : 'A refined prompt for the next iteration';
@@ -275,8 +275,8 @@ async function reasoningSelection(browser, model, editedField = null) {
       assert.equal(request.headers()[google ? 'x-goog-api-key' : 'authorization'], google ? 'google-key-never-sent' : 'Bearer test-key-never-sent');
       if (!google) assert.equal(body.model, model);
       const text = JSON.stringify(body);
-      const operation = text.includes('goal-prompt-translator.v1') ? 'goal-translation'
-        : text.includes('satisfaction-evaluator.v1') ? 'satisfaction-evaluation' : 'prompt-refinement';
+      const operation = text.includes('goal-prompt-translator.v3') ? 'goal-translation'
+        : text.includes('satisfaction-evaluator.v2') ? 'satisfaction-evaluation' : 'prompt-refinement';
       operations.push(operation);
       const outputText = operation === 'goal-translation' ? 'A paper crane in warm light'
         : operation === 'prompt-refinement' ? 'A paper crane in stronger warm light'
@@ -361,7 +361,7 @@ async function imageModelControls(browser, autopilotMode) {
     });
     let evaluations = 0;
     if (autopilotMode) await page.route('https://api.openai.com/v1/responses', route => {
-      const evaluation = JSON.stringify(route.request().postDataJSON()).includes('satisfaction-evaluator.v1');
+      const evaluation = JSON.stringify(route.request().postDataJSON()).includes('satisfaction-evaluator.v2');
       return route.fulfill({ json: {
         output_text: evaluation ? JSON.stringify({ score: [40, 95][evaluations++], feedback: ['Improve the light.'] }) : 'Refined Nano prompt',
         usage: { input_tokens: 20, output_tokens: 10 },
@@ -430,9 +430,9 @@ async function imageModelControls(browser, autopilotMode) {
     await autopilot(browser, 'cancelled');
     await autopilot(browser, 'serialization-failure');
     await autopilot(browser, 'persistence-failure');
-    await reasoningSelection(browser, 'gpt-6-sol');
+    await reasoningSelection(browser, 'gpt-6.2-sol');
     await reasoningSelection(browser, 'gemini-2.5-flash', 'prompt');
-    await reasoningSelection(browser, 'gpt-6-sol', 'goal');
+    await reasoningSelection(browser, 'gpt-6.2-sol', 'goal');
     await imageModelControls(browser, false);
     await imageModelControls(browser, true);
     await fs.writeFile(path.join(output, 'summary.json'), JSON.stringify(results, null, 2));

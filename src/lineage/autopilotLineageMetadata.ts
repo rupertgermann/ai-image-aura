@@ -7,7 +7,7 @@ import {
     type StoredImageModelSlug,
     isReasoningModelSlug,
     type ImageModelSlug,
-    type ReasoningModelSlug,
+    type StoredReasoningModelSlug,
 } from '../utils/openaiModels';
 
 export interface AutopilotLineageGoal {
@@ -32,7 +32,7 @@ export interface AutopilotLineageRun {
 }
 
 export interface AutopilotLineageReasoningModel {
-    slug: ReasoningModelSlug | 'gpt-5.4';
+    slug: StoredReasoningModelSlug;
 }
 
 export interface AutopilotLineageDimensions {

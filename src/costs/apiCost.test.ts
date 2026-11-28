@@ -125,7 +125,7 @@ describe('apiCost', () => {
         });
         const reasoningLedger = buildReasoningCostLedger({
             provider: 'openai',
-            model: 'gpt-6-sol',
+            model: 'gpt-6.2-sol',
             operation: 'satisfaction-evaluation',
             label: 'Satisfaction evaluation',
             usage: {
@@ -138,14 +138,14 @@ describe('apiCost', () => {
             },
         });
 
-        expect(reasoningLedger.items[0]).toMatchObject({ model: 'gpt-6-sol', status: 'calculated' });
+        expect(reasoningLedger.items[0]).toMatchObject({ model: 'gpt-6.2-sol', status: 'calculated' });
         const totals = calculateApiCostTotals(mergeApiCostLedgers(imageLedger, reasoningLedger));
 
         expect(totals).toMatchObject({
             status: 'calculated',
             imageGenerationTotalUsd: 0.1568,
-            reasoningTotalUsd: 0.005275,
-            totalUsd: 0.162075,
+            reasoningTotalUsd: 0.00381,
+            totalUsd: 0.16061,
         });
     });
 
