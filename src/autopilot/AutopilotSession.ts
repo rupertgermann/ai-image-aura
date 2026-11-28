@@ -2,7 +2,9 @@ import { createPromptRefiner } from './PromptRefiner';
 import { createSatisfactionEvaluator, type SatisfactionEvaluation } from './SatisfactionEvaluator';
 import { createGoalPromptTranslator } from './GoalPromptTranslator';
 import { resolveReasoningClient, type ReasoningClient } from './ReasoningClient';
-import { getProviderLabel, OPENAI_RESPONSES_MODEL, resolveReasoningModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { createLocalReasoningClient } from './LocalReasoningClient';
+import { normalizeLoopbackServerUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from './localReasoningConfig';
+import { getProviderLabel, LOCAL_PROVIDER, OPENAI_RESPONSES_MODEL, resolveImageModelConfig, resolveReasoningModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import type { LineageStore } from '../lineage/LineageStore';
 import type { ActualImageParameters, ApiCostLedger } from '../db/types';
 import type { GenerateImageInput, GenerateImageSettings } from '../image-workflow/ImageWorkflow';
@@ -52,6 +54,7 @@ export interface AutopilotSession {
 
 interface AutopilotReasoningInput {
     reasoningModel?: ReasoningModelSlug;
+    localReasoning?: LocalReasoningConfig;
     getProviderCredential: (provider: Provider) => string | null;
 }
 
@@ -83,6 +86,11 @@ class DefaultAutopilotSession implements AutopilotSession {
     constructor(input: CreateAutopilotSessionInput, deps: AutopilotReasoningDeps) {
         this.input = input;
         this.reasoning = resolveAutopilotReasoning(input, deps);
+        if (this.reasoning.client.provider === LOCAL_PROVIDER
+            && resolveImageModelConfig(input.settings.model).provider === LOCAL_PROVIDER
+            && !normalizeLoopbackServerUrl(input.imageCredential)) {
+            throw new Error('Use a localhost image server for a fully local Autopilot run. Check the image server URL in Settings.');
+        }
     }
 
     cancel(): void {
@@ -167,6 +175,7 @@ class DefaultAutopilotSession implements AutopilotSession {
                         metadata: buildAutopilotLineageMetadata({
                             goal: this.input.goal,
                             reasoningModel: this.reasoning.model,
+                            localReasoningModelId: this.reasoning.localModelId,
                             iterationNumber,
                             evaluation,
                             prompt: currentPrompt,
@@ -269,6 +278,21 @@ export async function translateAutopilotGoal(input: AutopilotReasoningInput & { 
 function resolveAutopilotReasoning(input: AutopilotReasoningInput, deps: AutopilotReasoningDeps = {}) {
     const model = input.reasoningModel ?? OPENAI_RESPONSES_MODEL;
     const config = resolveReasoningModelConfig(model);
+    if (config.provider === LOCAL_PROVIDER) {
+        const local = parseLocalReasoningConfig(input.localReasoning);
+        if (!local) {
+            throw new Error('Set a localhost reasoning server URL and a local vision model ID in Settings.');
+        }
+
+        const client = createLocalReasoningClient(local);
+        return {
+            model,
+            localModelId: local.model,
+            apiKey: undefined,
+            client: { ...client, createResponse: deps.reasoningClient?.createResponse ?? client.createResponse },
+        };
+    }
+
     const apiKey = input.getProviderCredential(config.provider);
     if (!apiKey) {
         throw new Error(`Please set the ${getProviderLabel(config.provider)} API key for the reasoning model in Settings first.`);
@@ -276,11 +300,12 @@ function resolveAutopilotReasoning(input: AutopilotReasoningInput, deps: Autopil
 
     return {
         model,
+        localModelId: undefined,
         apiKey,
         client: {
             provider: config.provider,
             model: config.apiModel,
-            createResponse: deps.reasoningClient?.createResponse ?? resolveReasoningClient(model).createResponse,
+            createResponse: deps.reasoningClient?.createResponse ?? resolveReasoningClient(config.slug).createResponse,
         },
     };
 }

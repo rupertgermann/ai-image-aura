@@ -18,6 +18,7 @@ import type { GenerationSaveRequest } from '../archive/saveArchiveImage';
 import { runGenerateAutopilot } from './runGenerateAutopilot';
 import { buildImageModelGenerateReferenceRunPlan } from '../image-models/ImageModelControls';
 import { createAutopilotSession, translateAutopilotGoal, type AutopilotIteration, type AutopilotSession, type AutopilotSessionResult } from '../autopilot/AutopilotSession';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import {
     browserCompletionNotificationPort,
     type CompletionNotificationPayload,
@@ -50,6 +51,7 @@ interface UseGenerateControllerOptions {
     imageCredential: string | null;
     getProviderCredential: (provider: Provider) => string | null;
     reasoningModel?: ReasoningModelSlug;
+    localReasoning?: LocalReasoningConfig;
     draft: GenerateDraft;
     setDraft: Dispatch<SetStateAction<GenerateDraft>>;
     referenceImages: File[];
@@ -282,6 +284,7 @@ export function useGenerateController({
     imageCredential,
     getProviderCredential,
     reasoningModel,
+    localReasoning,
     draft,
     setDraft,
     referenceImages,
@@ -479,7 +482,7 @@ export function useGenerateController({
     const translateGoal = useCallback(async (goal: string) => {
         setTranslatingGoal(true);
         try {
-            const translation = await translateAutopilotGoal({ goal, reasoningModel, getProviderCredential });
+            const translation = await translateAutopilotGoal({ goal, reasoningModel, localReasoning, getProviderCredential });
             updateDraft({ prompt: translation.prompt, isSaved: false });
             setGoalTranslationCostContext(translation.costLedger ? {
                 goal,
@@ -492,7 +495,7 @@ export function useGenerateController({
         } finally {
             setTranslatingGoal(false);
         }
-    }, [getProviderCredential, reasoningModel, updateDraft]);
+    }, [getProviderCredential, localReasoning, reasoningModel, updateDraft]);
 
     const runAutopilot = useCallback(async (input: {
         goal: string;
@@ -536,6 +539,7 @@ export function useGenerateController({
                 imageCredential,
                 getProviderCredential,
                 reasoningModel,
+                localReasoning,
                 draft,
                 referenceImages: runReferenceImages,
                 sessionStore: session,
@@ -609,7 +613,7 @@ export function useGenerateController({
             runningRef.current = false;
             setLoading(false);
         }
-    }, [adoptBatch, currentResult, imageCredential, completionNotificationPort, completionNotificationsEnabled, createAutopilot, draft, getProviderCredential, goalTranslationCostContext, isDocumentHidden, lineage, reasoningModel, referenceImages, session, updateDraft, workflow]);
+    }, [adoptBatch, currentResult, imageCredential, completionNotificationPort, completionNotificationsEnabled, createAutopilot, draft, getProviderCredential, goalTranslationCostContext, isDocumentHidden, lineage, localReasoning, reasoningModel, referenceImages, session, updateDraft, workflow]);
 
     const cancelAutopilot = useCallback(() => {
         autopilotCancelRequested.current = true;

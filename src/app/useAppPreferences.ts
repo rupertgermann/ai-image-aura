@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import type { Provider } from '../utils/openaiModels';
 import { LOCAL_SERVER_URL_STORAGE_KEY, PROVIDER_API_KEY_STORAGE_KEYS, createProviderCredentialResolver, normalizeLocalServerUrl } from './providerKeys';
@@ -9,6 +10,8 @@ export function useAppPreferences() {
     const [apiKey, setApiKey] = useLocalStorage<string>(PROVIDER_API_KEY_STORAGE_KEYS.openai, '');
     const [googleApiKey, setGoogleApiKey] = useLocalStorage<string>(PROVIDER_API_KEY_STORAGE_KEYS.google, '');
     const [localServerUrl, setLocalServerUrl] = useLocalStorage<string>(LOCAL_SERVER_URL_STORAGE_KEY, '');
+    const [storedLocalReasoning, updateLocalReasoning] = useLocalStorage<LocalReasoningConfig | null>('aura_local_reasoning', null);
+    const localReasoning = useMemo(() => parseLocalReasoningConfig(storedLocalReasoning), [storedLocalReasoning]);
     const [completionNotificationsEnabled, setCompletionNotificationsEnabled] = useLocalStorage('aura_completion_notifications_enabled', false);
     const providerCredentialResolver = useMemo(() => createProviderCredentialResolver({
         openai: apiKey,
@@ -59,12 +62,14 @@ export function useAppPreferences() {
         apiKey,
         googleApiKey,
         localServerUrl,
+        localReasoning,
         completionNotificationsEnabled,
         changeView,
         getCredential,
         updateApiKey,
         updateGoogleApiKey,
         updateLocalServerUrl,
+        updateLocalReasoning,
         updateCompletionNotificationsEnabled,
     };
 }

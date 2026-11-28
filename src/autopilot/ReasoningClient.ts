@@ -1,8 +1,8 @@
 import { openAiResponsesClient, type OpenAiResponsesClient, type OpenAiResponsesResponse } from '../utils/openai';
-import { GEMINI_FLASH_REASONING_MODEL, GOOGLE_PROVIDER, OPENAI_PROVIDER, OPENAI_RESPONSES_MODEL, REASONING_MODEL_REGISTRY, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { GEMINI_FLASH_REASONING_MODEL, GOOGLE_PROVIDER, OPENAI_PROVIDER, OPENAI_RESPONSES_MODEL, REASONING_MODEL_REGISTRY, assertNever, type HostedReasoningModelSlug, type Provider } from '../utils/openaiModels';
 
 export interface ReasoningClientRequest {
-    apiKey: string;
+    apiKey?: string;
     systemPrompt: string;
     userText: string;
     imageDataUrl?: string;
@@ -21,8 +21,9 @@ export function createOpenAiReasoningClient(client: OpenAiResponsesClient = open
     return {
         provider: OPENAI_PROVIDER,
         model: OPENAI_RESPONSES_MODEL,
-        createResponse(request) {
-            return client.createResponse(request);
+        async createResponse(request) {
+            if (!request.apiKey) throw new Error('Please set the OpenAI API key for the reasoning model in Settings first.');
+            return client.createResponse({ ...request, apiKey: request.apiKey });
         },
     };
 }
@@ -33,6 +34,7 @@ export function createGeminiReasoningClient(fetchImpl: typeof fetch = fetch): Re
         provider: GOOGLE_PROVIDER,
         model: config.apiModel,
         async createResponse(request) {
+            if (!request.apiKey) throw new Error('Please set the Google API key for the reasoning model in Settings first.');
             const response = await fetchImpl(config.endpoint, {
                 method: 'POST',
                 headers: {
@@ -65,8 +67,12 @@ export function createGeminiReasoningClient(fetchImpl: typeof fetch = fetch): Re
 export const openAiReasoningClient = createOpenAiReasoningClient();
 export const geminiReasoningClient = createGeminiReasoningClient();
 
-export function resolveReasoningClient(slug: ReasoningModelSlug): ReasoningClient {
-    return slug === OPENAI_RESPONSES_MODEL ? openAiReasoningClient : geminiReasoningClient;
+export function resolveReasoningClient(slug: HostedReasoningModelSlug): ReasoningClient {
+    switch (slug) {
+        case OPENAI_RESPONSES_MODEL: return openAiReasoningClient;
+        case GEMINI_FLASH_REASONING_MODEL: return geminiReasoningClient;
+        default: return assertNever(slug);
+    }
 }
 
 export function buildGeminiReasoningRequest(request: ReasoningClientRequest) {

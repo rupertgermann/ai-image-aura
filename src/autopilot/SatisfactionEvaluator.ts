@@ -1,6 +1,7 @@
 import type { ReasoningClient } from './ReasoningClient';
 import { buildReasoningCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
+import { LOCAL_PROVIDER } from '../utils/openaiModels';
 
 export const SATISFACTION_EVALUATOR_PROMPT_VERSION = 'satisfaction-evaluator.v2';
 
@@ -29,7 +30,7 @@ export interface SatisfactionEvaluation {
 }
 
 export interface SatisfactionEvaluator {
-    evaluate(input: { imageDataUrl: string; goal: string; startingPrompt: string; apiKey: string }): Promise<SatisfactionEvaluation>;
+    evaluate(input: { imageDataUrl: string; goal: string; startingPrompt: string; apiKey?: string }): Promise<SatisfactionEvaluation>;
 }
 
 export function createSatisfactionEvaluator(client: ReasoningClient): SatisfactionEvaluator {
@@ -53,8 +54,13 @@ export function createSatisfactionEvaluator(client: ReasoningClient): Satisfacti
                 },
             });
 
+            const evaluation = parseEvaluation(response.outputText);
+            if (client.provider === LOCAL_PROVIDER && evaluation === FALLBACK_EVALUATION) {
+                throw new Error('Local image evaluation did not return a score and feedback. Select a vision-capable model that supports structured output.');
+            }
+
             return {
-                ...parseEvaluation(response.outputText),
+                ...evaluation,
                 ...buildReasoningCost(client, response.usage),
             };
         },

@@ -15,7 +15,7 @@ export const PROMPT_REFINER_SYSTEM_PROMPT = [
 ].join('\n');
 
 export interface PromptRefiner {
-    refine(input: { goal: string; currentPrompt: string; feedback: string[]; apiKey: string }): Promise<PromptRefinement>;
+    refine(input: { goal: string; currentPrompt: string; feedback: string[]; apiKey?: string }): Promise<PromptRefinement>;
 }
 
 export interface PromptRefinement {

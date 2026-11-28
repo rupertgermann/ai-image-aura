@@ -261,6 +261,7 @@ function validateReasoningModel(value: unknown) {
     if (!isStoredReasoningModelSlug(reasoningModel.slug)) {
         throw new Error('Invalid lineage reasoningModel slug');
     }
+    if (reasoningModel.modelId !== undefined) requireString(reasoningModel.modelId, 'lineage reasoning model ID');
 }
 
 function validateStringRecordValue(value: unknown, key: string) {

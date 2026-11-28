@@ -120,6 +120,18 @@ export function buildImageCostLedger(input: BuildImageCostLedgerInput): ApiCostL
 }
 
 export function buildReasoningCostLedger(input: BuildReasoningCostLedgerInput): ApiCostLedger {
+    if (input.provider === 'local') {
+        return createLedger([createCalculatedLineItem({
+            kind: 'reasoning',
+            operation: input.operation,
+            provider: input.provider,
+            model: input.model,
+            label: input.label,
+            amountUsd: 0,
+            note: 'Local inference — no API charge.',
+        })]);
+    }
+
     if (input.provider === 'openai') {
         return createLedger([buildOpenAiReasoningLineItem(input)]);
     }

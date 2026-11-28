@@ -1,4 +1,5 @@
 import type { ImageProvider, ImageProviderRequest, ImageProviderResponse } from './ImageProvider';
+import { normalizeLoopbackServerUrl } from '../autopilot/localReasoningConfig';
 
 const CLEAR_INIT_IMAGE = ' <sd_cpp_extra_args>{"init_image":null}</sd_cpp_extra_args>';
 
@@ -67,7 +68,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
 
         let response: Response;
         try {
-            response = await fetchImpl(url, init);
+            response = await fetchImpl(url, normalizeLoopbackServerUrl(serverUrl) ? { ...init, redirect: 'error' } : init);
         } catch {
             throw new Error(`Could not reach the local image server at ${serverUrl}.`);
         }

@@ -25,6 +25,7 @@ export const FLUX_2_KLEIN_4B_IMAGE_MODEL = 'flux-2-klein-4b';
 export const DEFAULT_IMAGE_MODEL = OPENAI_IMAGE_MODEL;
 export const OPENAI_RESPONSES_MODEL = 'gpt-6.2-sol';
 export const GEMINI_FLASH_REASONING_MODEL = 'gemini-2.5-flash';
+export const LOCAL_REASONING_MODEL = 'local-vision';
 
 export type NanoBananaAspectRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '4:5' | '5:4' | '9:16' | '16:9' | '21:9';
 export type NanoBananaImageSize = '1K' | '2K' | '4K';
@@ -44,14 +45,6 @@ export interface ImageModelConfig {
         transformMask: boolean;
         partialImageStreaming: boolean;
     };
-}
-
-export interface ReasoningModelConfig {
-    slug: string;
-    provider: Provider;
-    apiModel: string;
-    label: string;
-    endpoint: string;
 }
 
 const OPENAI_IMAGE_CONFIG = {
@@ -167,9 +160,16 @@ export const REASONING_MODEL_REGISTRY = {
         label: 'Gemini 2.5 Flash',
         endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_FLASH_REASONING_MODEL}:generateContent`,
     },
-} as const satisfies Record<string, ReasoningModelConfig>;
+    [LOCAL_REASONING_MODEL]: {
+        slug: LOCAL_REASONING_MODEL,
+        provider: LOCAL_PROVIDER,
+        label: 'Local vision model',
+    },
+} as const;
 
 export type ReasoningModelSlug = keyof typeof REASONING_MODEL_REGISTRY;
+export type HostedReasoningModelSlug = Exclude<ReasoningModelSlug, typeof LOCAL_REASONING_MODEL>;
+export type ReasoningModelConfig = (typeof REASONING_MODEL_REGISTRY)[ReasoningModelSlug];
 export type StoredReasoningModelSlug = ReasoningModelSlug | 'gpt-5.4' | 'gpt-6-sol';
 
 export function resolveImageModelConfig(slug: string = DEFAULT_IMAGE_MODEL): ImageModelConfig {
