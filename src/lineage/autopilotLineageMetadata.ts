@@ -6,6 +6,7 @@ import {
     isStoredImageModelSlug,
     type StoredImageModelSlug,
     isReasoningModelSlug,
+    LOCAL_REASONING_MODEL,
     type ImageModelSlug,
     type StoredReasoningModelSlug,
 } from '../utils/openaiModels';
@@ -33,6 +34,7 @@ export interface AutopilotLineageRun {
 
 export interface AutopilotLineageReasoningModel {
     slug: StoredReasoningModelSlug;
+    modelId?: string;
 }
 
 export interface AutopilotLineageDimensions {
@@ -96,6 +98,7 @@ export interface AutopilotGenerateReplayMetadata {
 export function buildAutopilotLineageMetadata(input: {
     goal: string;
     reasoningModel?: string;
+    localReasoningModelId?: string;
     iterationNumber: number;
     evaluation: {
         score: number;
@@ -131,7 +134,7 @@ export function buildAutopilotLineageMetadata(input: {
         run: {
             label: runLabel,
         },
-        reasoningModel: buildAutopilotReasoningModel(input.reasoningModel),
+        reasoningModel: buildAutopilotReasoningModel(input.reasoningModel, input.localReasoningModelId),
         imageModel: buildLineageImageModel(model, controls),
         dimensions: {
             width: archiveFields.width,
@@ -194,10 +197,9 @@ export function readAutopilotGenerateReplayMetadata(metadata: Record<string, unk
     };
 }
 
-function buildAutopilotReasoningModel(reasoningModel: string | undefined): AutopilotLineageReasoningModel | null {
-    return isReasoningModelSlug(reasoningModel)
-        ? { slug: reasoningModel }
-        : null;
+function buildAutopilotReasoningModel(slug: string | undefined, modelId: string | undefined): AutopilotLineageReasoningModel | null {
+    if (!isReasoningModelSlug(slug)) return null;
+    return slug === LOCAL_REASONING_MODEL && modelId ? { slug, modelId } : { slug };
 }
 
 function buildAutopilotRunLabel(goalText: string | null) {

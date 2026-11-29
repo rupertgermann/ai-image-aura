@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Presence from '../components/Presence';
 import { Key, Save, AlertCircle, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
 import { normalizeLocalServerUrl } from '../app/providerKeys';
+import { parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { testLocalServerConnection } from '../image-workflow/LocalImageProvider';
 import type { CompletionNotificationReadiness } from '../app/CompletionNotificationPort';
 
@@ -10,11 +11,13 @@ interface SettingsViewProps {
     apiKey: string | null;
     googleApiKey: string | null;
     localServerUrl: string | null;
+    localReasoning: LocalReasoningConfig | null;
     completionNotificationsEnabled: boolean;
     completionNotificationReadiness: CompletionNotificationReadiness;
     onApiKeyChange: (key: string) => void;
     onGoogleApiKeyChange: (key: string) => void;
     onLocalServerUrlChange: (url: string) => void;
+    onLocalReasoningChange: (config: LocalReasoningConfig | null) => void;
     onCompletionNotificationsChange: (enabled: boolean) => void;
 }
 
@@ -23,11 +26,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     apiKey,
     googleApiKey,
     localServerUrl,
+    localReasoning,
     completionNotificationsEnabled,
     completionNotificationReadiness,
     onApiKeyChange,
     onGoogleApiKeyChange,
     onLocalServerUrlChange,
+    onLocalReasoningChange,
     onCompletionNotificationsChange,
 }) => {
     return (
@@ -61,6 +66,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                 onSave={onLocalServerUrlChange}
             />
 
+            <LocalReasoningSection config={localReasoning} onSave={onLocalReasoningChange} />
+
             <section className="settings-section glass-panel">
                 <div className="section-title">
                     <Bell size={20} className={completionNotificationsEnabled ? 'icon-green' : 'icon-purple'} />
@@ -81,6 +88,84 @@ const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
     );
 };
+
+function LocalReasoningSection({ config, onSave }: {
+    config: LocalReasoningConfig | null;
+    onSave: (config: LocalReasoningConfig | null) => void;
+}) {
+    const [baseUrl, setBaseUrl] = useState(config?.baseUrl ?? '');
+    const [model, setModel] = useState(config?.model ?? '');
+    const [status, setStatus] = useState<'idle' | 'invalid' | 'saved'>('idle');
+    const changed = baseUrl.trim() !== (config?.baseUrl ?? '') || model.trim() !== (config?.model ?? '');
+    const hasInput = Boolean(baseUrl.trim() || model.trim());
+    const invalid = status === 'invalid';
+
+    const handleSave = (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const nextConfig = parseLocalReasoningConfig({ baseUrl, model });
+        if (hasInput && !nextConfig) {
+            setStatus('invalid');
+            return;
+        }
+
+        onSave(nextConfig);
+        setBaseUrl(nextConfig?.baseUrl ?? '');
+        setModel(nextConfig?.model ?? '');
+        setStatus('saved');
+    };
+
+    return (
+        <section className="settings-section glass-panel" aria-labelledby="local-reasoning-heading">
+            <div className="section-title">
+                <Server size={20} className={config ? 'icon-green' : 'icon-purple'} />
+                <h2 id="local-reasoning-heading">Local reasoning (Ollama or LM Studio)</h2>
+                <span className="status-badge">{config ? 'Configured' : 'Not configured'}</span>
+            </div>
+            <p className="section-desc">
+                Use a downloaded vision model with cloud features disabled. Allow this app’s origin in Ollama with <code>OLLAMA_ORIGINS</code>, or enable CORS in LM Studio.
+            </p>
+            <form className="input-section" onSubmit={handleSave} noValidate>
+                <label htmlFor="local-reasoning-url">Reasoning server URL</label>
+                <input
+                    id="local-reasoning-url"
+                    type="url"
+                    placeholder="http://127.0.0.1:11434"
+                    value={baseUrl}
+                    onChange={(event) => {
+                        setBaseUrl(event.target.value);
+                        setStatus('idle');
+                    }}
+                    className="aura-input"
+                    aria-invalid={invalid}
+                    aria-describedby={invalid ? 'local-reasoning-error' : undefined}
+                />
+                <label htmlFor="local-reasoning-model">Local model ID</label>
+                <input
+                    id="local-reasoning-model"
+                    type="text"
+                    value={model}
+                    onChange={(event) => {
+                        setModel(event.target.value);
+                        setStatus('idle');
+                    }}
+                    className="aura-input"
+                    aria-invalid={invalid}
+                    aria-describedby={invalid ? 'local-reasoning-error' : undefined}
+                />
+                <div className="input-group">
+                    <button type="submit" className="btn-amber" disabled={!changed}>
+                        <Save size={18} />
+                        {!hasInput && config ? 'Disconnect local reasoning' : 'Save local reasoning'}
+                    </button>
+                    {status === 'saved' && <span role="status">{config ? 'Local reasoning settings saved.' : 'Local reasoning disconnected.'}</span>}
+                </div>
+                {invalid && <div id="local-reasoning-error" className="warning-box" role="alert">
+                    <AlertCircle size={16} />Enter a loopback server URL and a vision model ID.
+                </div>}
+            </form>
+        </section>
+    );
+}
 
 interface LocalServerSectionProps {
     localServerUrl: string | null;

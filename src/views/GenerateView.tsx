@@ -18,6 +18,7 @@ import {
     getRequestedGenerateParameters,
 } from '../generate-session/actualParameters';
 import { DEFAULT_AUTOPILOT_MAX_ITERATIONS, DEFAULT_AUTOPILOT_SATISFACTION_THRESHOLD, MAX_AUTOPILOT_ITERATIONS } from '../autopilot/AutopilotSession';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import type { CompletionNotificationPort } from '../app/CompletionNotificationPort';
 import {
     buildImageModelGenerateReferenceRunPlan,
@@ -31,7 +32,6 @@ import {
     OPENAI_RESPONSES_MODEL,
     REASONING_MODEL_REGISTRY,
     isImageModelSlug,
-    type ReasoningModelSlug,
     LOCAL_PROVIDER,
     getProviderLabel,
     resolveImageModelConfig,
@@ -44,6 +44,7 @@ interface GenerateViewProps {
     onBusyChange: (busy: boolean) => void;
     onOpenSettings: () => void;
     getProviderCredential: (provider: Provider) => string | null;
+    localReasoning: LocalReasoningConfig | null;
     onSaveImage: (request: GenerationSaveRequest) => ArchiveImage | Promise<ArchiveImage>;
     completionNotificationsEnabled?: boolean;
     completionNotificationPort?: Pick<CompletionNotificationPort, 'showCompletion'>;
@@ -108,6 +109,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     onBusyChange,
     onOpenSettings,
     getProviderCredential,
+    localReasoning,
     onSaveImage,
     completionNotificationsEnabled,
     completionNotificationPort,
@@ -130,7 +132,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const activeModel = resolveImageModelConfig(model);
     const imageCredential = getProviderCredential(activeModel.provider);
     const activeReasoningModel = resolveReasoningModelConfig(reasoningModel);
-    const reasoningApiKey = getProviderCredential(activeReasoningModel.provider);
+    const isLocalReasoningModel = activeReasoningModel.provider === LOCAL_PROVIDER;
+    const reasoningReady = isLocalReasoningModel ? !!localReasoning : !!getProviderCredential(activeReasoningModel.provider);
     const referenceCollection = useReferenceImageCollection();
     const referencesEdited = useRef(false);
     const referenceImages = referenceCollection.files;
@@ -179,6 +182,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         imageCredential,
         getProviderCredential,
         reasoningModel,
+        localReasoning: localReasoning ?? undefined,
         draft,
         setDraft,
         referenceImages: referenceRunPlan.providerReferenceImages,
@@ -237,7 +241,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     };
 
     const handleTranslateGoal = async () => {
-        if (!reasoningApiKey || !goal.trim()) {
+        if (!reasoningReady || !goal.trim()) {
             return;
         }
 
@@ -276,9 +280,15 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         }
     };
 
-    const maxApiCalls = maxIterations * 3;
-    const maxReasoningApiCalls = maxIterations * 2 - 1;
+    const maxReasoningCalls = maxIterations * 2 - 1;
     const isLocalImageModel = activeModel.provider === LOCAL_PROVIDER;
+    const reasoningLabel = (isLocalReasoningModel && localReasoning?.model) || activeReasoningModel.label;
+    const imageCalls = isLocalImageModel ? 'local image calls' : 'image API calls';
+    const reasoningCalls = isLocalReasoningModel ? 'local reasoning calls' : 'reasoning API calls';
+    const runCosts = isLocalImageModel && isLocalReasoningModel
+        ? 'No API charges for this run.'
+        : 'Hosted calls may incur API charges.';
+    const runDisclosure = `Up to ${maxIterations} ${imageCalls} using ${activeModel.label} and ${maxReasoningCalls} ${reasoningCalls} using ${reasoningLabel}. ${runCosts}`;
     const isAutopilotMode = mode === 'autopilot';
     const imageModelReferenceWarning = referenceRunPlan.referenceLimitMessage;
     const resultReferenceCapacityMessage = getImageModelReferenceCapacityMessage(model, referenceImages.length, 'generation');
@@ -405,8 +415,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             <div className="option-group">
                                 <label htmlFor="reasoning-model">Reasoning model</label>
                                 <select id="reasoning-model" value={reasoningModel} disabled={loading || translatingGoal} onChange={(event) => setReasoningModel(event.target.value)}>
-                                    {(Object.keys(REASONING_MODEL_REGISTRY) as ReasoningModelSlug[]).map((slug) => (
-                                        <option key={slug} value={slug}>{resolveReasoningModelConfig(slug).label}</option>
+                                    {Object.values(REASONING_MODEL_REGISTRY).map(({ slug, label }) => (
+                                        <option key={slug} value={slug}>{label}</option>
                                     ))}
                                 </select>
                             </div>
@@ -416,7 +426,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     <button
                                         className="btn-ghost autopilot-inline-btn"
                                         onClick={() => { void handleTranslateGoal(); }}
-                                        disabled={!goal.trim() || !reasoningApiKey || translatingGoal || loading}
+                                        disabled={!goal.trim() || !reasoningReady || translatingGoal || loading}
                                     >
                                         {translatingGoal ? 'Creating prompt...' : 'Create starting prompt'}
                                     </button>
@@ -469,9 +479,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
 
                             <div className="autopilot-disclosure glass-panel">
                                 <strong>Cost disclosure</strong>
-                                <p>{isLocalImageModel
-                                    ? `Up to ${maxIterations} local image calls with no API charge, and ${maxReasoningApiCalls} ${activeReasoningModel.label} reasoning API calls.`
-                                    : `Up to ${maxIterations} iterations and roughly ${maxApiCalls} API calls using ${activeModel.label} for images and ${activeReasoningModel.label} for reasoning.`}</p>
+                                <p>{runDisclosure}</p>
                             </div>
 
                         </div>
@@ -593,9 +601,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         <>
                             <Presence>{showCostDisclosure && (
                                 <div className="autopilot-confirmation glass-panel">
-                                    <p>{isLocalImageModel
-                                        ? `Confirm Autopilot run with up to ${maxIterations} local image calls (no API charge) and ${maxReasoningApiCalls} reasoning API calls.`
-                                        : `Confirm Autopilot run with up to ${maxIterations} iterations and approximately ${maxApiCalls} API calls.`}</p>
+                                    <p>{runDisclosure}</p>
                                     <div className="autopilot-confirmation-actions">
                                         <button className="btn-ghost" onClick={() => setShowCostDisclosure(false)}>Cancel</button>
                                         <button
@@ -612,7 +618,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             <button
                                 className="btn-amber"
                                 onClick={() => requestAction('autopilot')}
-                                disabled={loading || saving || translatingGoal || !prompt.trim() || !goal.trim() || !imageCredential || !reasoningApiKey}
+                                disabled={loading || saving || translatingGoal || !prompt.trim() || !goal.trim() || !imageCredential || !reasoningReady}
                                 style={{ width: '100%' }}
                             >
                                 {loading ? <Loader2 className="spin" size={20} /> : <Sparkles size={20} />}
@@ -658,8 +664,10 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             ? 'Connect a local server to use this model.'
                             : `Add an ${getProviderLabel(activeModel.provider)} API key to use this model.`} <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>
                     )}
-                    {isAutopilotMode && !reasoningApiKey && (
-                        <div key="reasoning-credential" className="info-message">{activeReasoningModel.label} needs a {getProviderLabel(activeReasoningModel.provider)} API key. <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>
+                    {isAutopilotMode && !reasoningReady && (
+                        <div key="reasoning-credential" className="info-message">{isLocalReasoningModel
+                            ? 'Set a reasoning server URL and a local vision model.'
+                            : `${activeReasoningModel.label} needs a ${getProviderLabel(activeReasoningModel.provider)} API key.`} <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>
                     )}
                     {imageModelReferenceWarning && <div key="reference-warning" className="info-message">{imageModelReferenceWarning}</div>}
                     {resultReferenceCapacityMessage && successfulBatchResults.length > 0 && <div key="reference-capacity" className="info-message">{resultReferenceCapacityMessage}</div>}

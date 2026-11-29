@@ -14,7 +14,7 @@ export const GOAL_PROMPT_TRANSLATOR_SYSTEM_PROMPT = [
 ].join('\n');
 
 export interface GoalPromptTranslator {
-    translate(input: { goal: string; apiKey: string }): Promise<GoalPromptTranslation>;
+    translate(input: { goal: string; apiKey?: string }): Promise<GoalPromptTranslation>;
 }
 
 export interface GoalPromptTranslation {

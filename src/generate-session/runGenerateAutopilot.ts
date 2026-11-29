@@ -1,4 +1,5 @@
 import { createAutopilotSession, type AutopilotGeneratedImage, type AutopilotSessionResult } from '../autopilot/AutopilotSession';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { getActiveGenerateModel, getImageModelDraftKey, type GenerateBatchSnapshot, type GenerateDraft, type GenerateSessionStore } from './GenerateSession';
 import type { LineageStore } from '../lineage/LineageStore';
 import type { GenerateImageInput, ImageWorkflow } from '../image-workflow/ImageWorkflow';
@@ -12,6 +13,7 @@ interface RunGenerateAutopilotInput {
     imageCredential: string;
     getProviderCredential: (provider: Provider) => string | null;
     reasoningModel?: ReasoningModelSlug;
+    localReasoning?: LocalReasoningConfig;
     draft: GenerateDraft;
     referenceImages: File[];
     sessionStore: Pick<GenerateSessionStore, 'loadLineageSource'>;
@@ -59,6 +61,7 @@ export async function runGenerateAutopilot(input: RunGenerateAutopilotInput): Pr
         imageCredential: input.imageCredential,
         getProviderCredential: input.getProviderCredential,
         reasoningModel: input.reasoningModel,
+        localReasoning: input.localReasoning,
         initialParentStepId: originalSource?.stepId ?? null,
         initialCostLedger: input.initialCostLedger,
         maxIterations: input.maxIterations,

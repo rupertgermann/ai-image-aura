@@ -35,9 +35,9 @@ The app includes Generate, Archive, Editor, and Settings views. It runs locally 
 |----------|--------------|---------------------|
 | OpenAI | GPT Image 2.6 Flare (`gpt-image-2.6-flare`), GPT Image 2.6 Sunburst (`gpt-image-2.6-sunburst`) | GPT-6.2 Sol (`gpt-6.2-sol`) |
 | Google | Nano Banana Pro (`nano-banana-pro`) | Gemini 2.5 Flash (`gemini-2.5-flash`) |
-| User-run server | Qwen Image 2.1 (`qwen-image-2.1`), FLUX.2 klein 4B (`flux-2-klein-4b`) | Uses a configured OpenAI or Google reasoning provider |
+| User-run server | Qwen Image 2.1 (`qwen-image-2.1`), FLUX.2 klein 4B (`flux-2-klein-4b`) | A downloaded vision model served by Ollama or LM Studio |
 
-Hosted models require your own API keys. Local image models require a compatible server configured in Settings. Local image inference has no API charge; Autopilot can still incur hosted reasoning charges.
+Hosted models require your own API keys. Local models require compatible servers configured in Settings. Local inference has no API charge. [Set up local Autopilot](#local-autopilot).
 
 ## Tech Stack
 
@@ -90,6 +90,14 @@ From the stable-diffusion.cpp repository root, adjust the paths and launch the s
 The [Qwen Image 2.1 guide](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/qwen_image_2.1.md) recommends CFG scale 6, Euler sampling, verbose logging, and CPU offloading; the [server guide](https://github.com/leejet/stable-diffusion.cpp/blob/master/examples/server/README.md) documents flash attention and the default address `http://127.0.0.1:1234`. Enter that address in **Settings → Local server (stable-diffusion.cpp)**, save it, and use **Test connection**. AURA sends requests directly to its OpenAI-compatible images API without an API key.
 
 If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap/blob/main/docs/configuration.md), enter the llama-swap URL instead and name the model `qwen-image-2.1` in its config, or add that exact alias. AURA sends `qwen-image-2.1` as the model ID for Qwen image requests.
+
+### Local Autopilot
+
+1. Configure a loopback image server in **Settings → Local server (stable-diffusion.cpp)**.
+2. Start Ollama at `http://127.0.0.1:11434` or LM Studio at `http://127.0.0.1:1234`, using different ports for the two servers. Use a downloaded vision model and a loopback reasoning server that accepts requests without an API token. For Ollama, set `OLLAMA_NO_CLOUD=1` and add the AURA origin to `OLLAMA_ORIGINS` if needed. For LM Studio, enable CORS and use a locally loaded model. [Ollama setup](https://docs.ollama.com/faq) · [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings)
+3. In **Settings → Local reasoning (Ollama or LM Studio)**, save its server URL and exact model ID. In **Generate → Autopilot**, select a local image model and **Local vision model**. Use **Create starting prompt** if you want the local model to draft a prompt, then run Autopilot.
+
+The local vision model handles prompt creation, image evaluation, and refinement over `POST /v1/chat/completions`. With both local models selected, the browser sends prompts, references, and results only to the loopback servers and the run needs no hosted key. AURA surfaces local failures in Generate without switching providers. [Ollama Chat Completions](https://docs.ollama.com/api/openai-compatibility) · [LM Studio Chat Completions](https://lmstudio.ai/docs/developer/openai-compat/chat-completions)
 
 ## Available scripts
 
@@ -248,7 +256,7 @@ The sidebar includes a collapsible navigation rail and a light/dark mode toggle.
 
 The application is designed as a local-first web app.
 
-- Provider API keys and the Local server URL are stored in browser `localStorage`
+- Provider API keys, the local image server URL, and the local reasoning server URL and model ID are stored in browser `localStorage`
 - View state, theme, sidebar collapsed state, generation drafts, model-specific generation settings, Autopilot settings, archive search, archive favorites filter, completion notification preference, and the last editor image ID are stored in browser `localStorage`
 - Current generated batch results, transferred reference payloads, and editor drafts are stored in IndexedDB via `idb-keyval`; older editor drafts migrate from `localStorage` when opened
 - Archive image metadata is stored in a browser-local SQLite database via SQLocal
@@ -275,7 +283,7 @@ The app calls provider APIs directly from the browser.
 - Local image requests send the selected model ID without an Authorization header or hosted-provider key
 - Shared image-model control facts drive UI choices, default values, validation, provider request mapping, reference limits, mask capability, streaming capability, and archive metadata
 - The app requests between one and four images per generation, fanning `Nano Banana Pro` batches out into isolated parallel requests
-- Local server image inference has a calculated $0.00 API cost; Autopilot totals still include hosted reasoning calls
+- Local image and local reasoning calls have a calculated $0.00 API cost. Hosted calls are included in the same Autopilot total
 - Single-image OpenAI generations can stream partial-image previews when the model supports it
 - Editor AI transforms can include a painted mask for models that support masked edits
 - Image responses are consumed as base64 payloads and converted into browser-safe data URLs for preview and persistence
@@ -315,7 +323,7 @@ These outputs are replaced by the next run; copy them first to retain a run.
 ## Privacy and Security
 
 - The project is designed for local use in the browser
-- Prompts and image inputs are sent directly to the selected provider or user-run server. Autopilot uses a hosted reasoning provider even with local image models
+- Prompts and image inputs are sent directly to the selected provider or user-run server. Select both local models for a loopback-only Autopilot run
 - Browser storage holds API keys and archive data. Export archive ZIP bundles before clearing site data or moving to another browser
 - Secrets are not committed to the repository
 - The repository does not ship with embedded API keys, `.env` files, or private key material
