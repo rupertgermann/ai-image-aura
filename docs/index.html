@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AURA AI – The AI image studio that runs in your browser</title>
-<meta name="description" content="Local-first AI image studio. Generate with OpenAI, Google, or your own GPU, edit in layers, and keep an archive with replayable history. No account, no backend.">
+<meta name="description" content="Local-first AI image studio. Generate with OpenAI, Google, or your own GPU. Run Autopilot locally with Ollama or LM Studio, edit in layers, and replay image history.">
 <meta property="og:title" content="AURA AI – The AI image studio that runs in your browser">
 <meta property="og:description" content="Generate with OpenAI, Google, or your own GPU. Edit in layers. Keep every image with the history of how it was made.">
 <meta property="og:url" content="https://rupertgermann.github.io/ai-image-aura/">
@@ -197,6 +197,7 @@ section { padding: clamp(72px, 10vw, 136px) 0 0; }
 .specs ul { list-style: none; padding: 0; display: grid; gap: 9px; }
 .specs li { font-size: 14px; color: var(--muted); padding-left: 16px; position: relative; }
 .specs li::before { content: ""; position: absolute; left: 0; top: .62em; width: 7px; height: 1px; background: var(--accent); }
+.specs a { color: var(--accent-text); text-decoration: underline; }
 .specs code, .matrix code { font: 400 12px var(--mono); color: var(--accent-text); }
 .sub { margin: clamp(40px, 5vw, 64px) 0 0; display: grid; gap: 6px; }
 .sub h3 { font-size: 22px; letter-spacing: -.02em; }
@@ -672,8 +673,8 @@ footer .mono { margin-right: auto; }
     <div class="wrap">
       <div class="head reveal">
         <span class="mono">04 — Autopilot</span>
-        <h2>Describe the goal.<br>Autopilot writes the prompts.</h2>
-        <p class="lede">A reasoning model turns your goal into a prompt, looks at each result, scores it, and rewrites the prompt until the image is good enough.</p>
+        <h2>Start with your prompt.<br>Refine when needed.</h2>
+        <p class="lede">Autopilot scores each image against your goal, including the spelling and legibility of requested text. It uses the best image’s prompt and feedback for each refinement.</p>
       </div>
       <div class="pilot reveal" aria-hidden="true">
         <div class="panel">
@@ -683,13 +684,13 @@ footer .mono { margin-right: auto; }
           <div class="fields">
             <div class="field"><span class="mono">Image model</span><div class="select">GPT Image 2.6 Flare</div></div>
             <div class="field"><span class="mono">Reasoning model</span><div class="select">GPT-6.2 Sol</div></div>
-            <div class="field"><span class="mono">Max iterations</span><div class="select">4</div></div>
+            <div class="field"><span class="mono">Max iterations</span><div class="select">2</div></div>
             <div class="field"><span class="mono">Satisfaction threshold</span><div class="select">90</div></div>
           </div>
           <div class="fake-btn">Start Autopilot</div>
         </div>
         <div class="panel">
-          <div class="legend"><span class="mono">Iterations</span><span class="mono">Score · threshold 90</span></div>
+          <div class="legend"><span class="mono">Example run</span><span class="mono">Score · threshold 90</span></div>
           <div class="iter" style="--i:0">
             <div class="crop c-robot" style="--f:grayscale(.9) blur(2px) brightness(.8)"></div>
             <div class="iter-body">
@@ -698,28 +699,20 @@ footer .mono { margin-right: auto; }
               <p>Robot reads as clean plastic. Add moss and weathering.</p>
             </div>
           </div>
-          <div class="iter" style="--i:1">
-            <div class="crop c-robot" style="--f:grayscale(.5) blur(1px) brightness(.9)"></div>
-            <div class="iter-body">
-              <div class="iter-top"><span class="mono">Iteration 2</span><b>76</b></div>
-              <div class="bar"><i style="--v:76%"></i></div>
-              <p>Light is flat. Ask for low morning sun through the leaves.</p>
-            </div>
-          </div>
-          <div class="iter best" style="--i:2">
+          <div class="iter best" style="--i:1">
             <div class="crop c-robot" style="--f:none"></div>
             <div class="iter-body">
-              <div class="iter-top"><span class="mono">Iteration 3</span><span class="badge">BEST</span><b>93</b></div>
+              <div class="iter-top"><span class="mono">Iteration 2</span><span class="badge">BEST</span><b>93</b></div>
               <div class="bar"><i style="--v:93%"></i></div>
-              <p>Goal met. Stopped early and kept this result.</p>
+              <p>Goal met. Kept this result.</p>
             </div>
           </div>
         </div>
       </div>
       <div class="specs">
         <div class="reveal"><span class="mono">Set up</span><ul>
-          <li>Create starting prompt turns a plain-language goal into the first prompt.</li>
-          <li>Pick the reasoning model, 1 to 8 iterations, and a satisfaction threshold from 50 to 100.</li>
+          <li>Use <strong>Create starting prompt</strong> if you want help drafting the first prompt.</li>
+          <li>The default allows the first image and one refinement. Set 1 to 8 iterations and a satisfaction threshold from 50 to 100.</li>
           <li>Every iteration reuses the current image model settings and reference set.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Run</span><ul>
@@ -727,8 +720,9 @@ footer .mono { margin-right: auto; }
           <li>Watch progress live, see the best iteration highlighted, and stop after the current iteration.</li>
           <li>The best-scoring result becomes the main output. Every iteration keeps its lineage and actual parameters.</li>
         </ul></div>
-        <div class="reveal"><span class="mono">Cost</span><ul>
-          <li>With a local image model, image calls cost nothing. The OpenAI or Google reasoning calls may still be charged.</li>
+        <div class="reveal"><span class="mono">Run fully locally</span><ul>
+          <li>Pair FLUX.2 klein 4B or Qwen Image 2.1 with a vision model from Ollama or LM Studio to run Autopilot without an API key.</li>
+          <li><a href="https://github.com/rupertgermann/ai-image-aura#local-autopilot">Set up local Autopilot</a></li>
         </ul></div>
       </div>
     </div>
@@ -823,7 +817,8 @@ footer .mono { margin-right: auto; }
           <ul>
             <li><b>OpenAI</b>GPT Image 2.6 Flare, GPT Image 2.6 Sunburst</li>
             <li><b>Google</b>Nano Banana Pro</li>
-            <li><b>Your own server</b>Qwen Image 2.1 and FLUX.2 klein 4B on <code>sd-server</code>, with no API charge.</li>
+            <li><b>Local image models</b>Qwen Image 2.1 and FLUX.2 klein 4B on <code>sd-server</code>.</li>
+            <li><b>Local reasoning</b>Vision models from Ollama or LM Studio.</li>
           </ul>
         </div>
       </div>
@@ -836,7 +831,7 @@ footer .mono { margin-right: auto; }
         <table>
           <thead><tr><th>Store</th><th>What it holds</th></tr></thead>
           <tbody>
-            <tr><td><code>localStorage</code></td><td>Provider API keys and the local server URL. View state, generation drafts, settings per image model, Autopilot settings, archive search, the favorites filter, the notification preference and the last image opened in the Editor.</td></tr>
+            <tr><td><code>localStorage</code></td><td>Provider API keys, local server URLs and the local reasoning model ID. View state, generation drafts, settings per image model, Autopilot settings, archive search, the favorites filter, the notification preference and the last image opened in the Editor.</td></tr>
             <tr><td><code>IndexedDB</code><span>idb-keyval</span></td><td>Flattened images, reference images and per-layer image files. The current batch results, references passed between views, and Editor drafts. Older drafts move over from <code>localStorage</code> when opened.</td></tr>
             <tr><td><code>SQLite</code><span>SQLocal</span></td><td>Archive metadata with favorites and layer stacks, including Qwen's model, aspect ratio, resolution, background and requested size. Lineage for Generate, Editor, Autopilot and transform-mask steps, with actual parameters.</td></tr>
             <tr><td>ZIP bundle</td><td>Images, references and layer files, plus <code>archive-manifest.json</code> and <code>lineage-manifest.json</code>. Import, export, delete, copy and recovery all use the same manifest format.</td></tr>
@@ -854,23 +849,25 @@ footer .mono { margin-right: auto; }
           <tbody>
             <tr><td>OpenAI</td><td><code>POST /v1/images/generations</code>, streaming partial previews for single images</td><td><code>POST /v1/images/edits</code>, with the painted mask where supported</td><td><code>POST /v1/responses</code></td></tr>
             <tr><td>Google</td><td>Gemini <code>generateContent</code>, one parallel request per batch image</td><td>Gemini <code>generateContent</code> with inline image parts</td><td>Gemini <code>generateContent</code></td></tr>
-            <tr><td>Local server<span>sd-server</span></td><td><code>POST /v1/images/generations</code>, the whole batch in one call</td><td><code>POST /v1/images/edits</code></td><td>Uses your OpenAI or Google key</td></tr>
+            <tr><td>Local image server<span>sd-server</span></td><td><code>POST /v1/images/generations</code>, the whole batch in one call</td><td><code>POST /v1/images/edits</code></td><td>—</td></tr>
+            <tr><td>Local reasoning<span>Ollama or LM Studio</span></td><td>—</td><td>—</td><td><code>POST /v1/chat/completions</code></td></tr>
           </tbody>
         </table>
       </div>
       <div class="specs">
         <div class="reveal"><span class="mono">Requests</span><ul>
           <li>Each run asks for one to four images.</li>
-          <li>Local requests send the model ID with no Authorization header and no hosted key. The Settings test calls <code>GET /v1/models</code>.</li>
+          <li>Local requests send the model ID without an API key. With both local models selected, Autopilot sends prompts and images only to your loopback servers.</li>
           <li>One shared table of model facts drives the controls, defaults, validation, request mapping, reference limits, mask and streaming support, and saved metadata.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Honest numbers</span><ul>
-          <li>Local image inference is costed at $0.00. Autopilot totals still include hosted reasoning calls.</li>
+          <li>Local image and reasoning calls have no API charge. Autopilot totals include any hosted calls you select.</li>
           <li>Actual parameters hold only what the provider reported or AURA measured. Qwen runs record elapsed time only.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Settings</span><ul>
           <li>Save OpenAI and Google keys with masked entry and a saved status. Clear the field and save to remove one.</li>
           <li>Test the local server URL. It lists the reported model IDs, or explains the HTTP or connection error.</li>
+          <li>Use <strong>Test connection</strong> in Local reasoning to discover models. The dropdown filters to vision models when the server reports their capabilities.</li>
           <li>Models become available as soon as their key or server URL is saved.</li>
           <li>Desktop notifications when a background run finishes, with a status that flags unsupported browsers and insecure pages.</li>
           <li>A collapsible navigation rail and a light or dark theme that survives reloads.</li>
@@ -886,6 +883,7 @@ footer .mono { margin-right: auto; }
         <h2>Run it locally</h2>
         <p class="lede">Needs Node.js 26 or newer. Open the app, add an API key or a local server URL in Settings, and generate.</p>
         <a class="btn" href="https://github.com/rupertgermann/ai-image-aura#readme">Read the docs</a>
+        <a class="btn" href="https://github.com/rupertgermann/ai-image-aura/releases/latest">Latest release</a>
       </div>
       <pre><span>$ </span>git clone https://github.com/rupertgermann/ai-image-aura.git
 <span>$ </span>cd ai-image-aura

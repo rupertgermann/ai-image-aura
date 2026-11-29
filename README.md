@@ -1,10 +1,12 @@
 # AURA AI
 
-AURA AI is a local-first browser studio for AI image generation and layered editing. Use OpenAI, Google, or your own Qwen Image 2.1 and FLUX.2 klein 4B servers, refine results with Autopilot, and keep an archive with replayable creative history.
+AURA AI is a local-first browser studio for AI image generation and layered editing. Use OpenAI, Google, or your own Qwen Image 2.1 and FLUX.2 klein 4B servers, refine results with Autopilot, and keep an archive with replayable creative history. Run [Autopilot fully locally](#local-autopilot) with a vision model in Ollama or LM Studio and no API key.
 
 The app runs in the browser without an application backend or account. API keys, drafts, archive images, layer assets, and lineage history are stored on your device. Generation and AI editing send prompts and image inputs directly to the selected provider or user-run server; Autopilot also sends goals and images to its selected reasoning provider.
 
 The interface has light and dark modes, monochrome panels, orange accents, and compact controls. See `docs/DESIGN.md` for the Telepathic Instruments reference.
+
+[Project website](https://rupertgermann.github.io/ai-image-aura/) · [Latest release](https://github.com/rupertgermann/ai-image-aura/releases/latest)
 
 ## Screens
 
@@ -21,7 +23,7 @@ The interface has light and dark modes, monochrome panels, orange accents, and c
 The app includes Generate, Archive, Editor, and Settings views. It runs locally through Vite and builds as a static browser app.
 
 - Generate one to four images per run with model-specific controls, style modifiers, and reference images from uploads, drag-and-drop, or clipboard paste.
-- Use Autopilot to translate a goal into a prompt, evaluate results, and refine the prompt across iterations while retaining the best result.
+- Use Autopilot to start with your prompt, evaluate the result, and refine it if needed. AURA keeps the best-scoring image and offers starting-prompt creation as an option.
 - Build layered compositions with blend modes, image transforms, adjustments, filters, undo, and redo. AI edits create new layers; supported models also accept painted masks.
 - Keep drafts across reloads and save editable layers alongside flattened archive previews.
 - Search the archive, mark favorites, manage selections, and export ZIP bundles with images, references, layers, and lineage metadata.
@@ -93,9 +95,10 @@ If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap
 
 ### Local Autopilot
 
-1. Configure a loopback image server in **Settings → Local server (stable-diffusion.cpp)**.
+1. Save your loopback image server URL in **Settings → Local server (stable-diffusion.cpp)**. For FLUX.2 klein 4B, run `scripts/qwen-sd-server.sh setup klein`, then `SD_PORT=1257 scripts/qwen-sd-server.sh start klein`. Use `http://127.0.0.1:1257` in Settings.
 2. Start Ollama at `http://127.0.0.1:11434` or LM Studio at `http://127.0.0.1:1234`, using different ports for the two servers. Use a downloaded vision model and a loopback reasoning server that accepts requests without an API token. For Ollama, set `OLLAMA_NO_CLOUD=1` and add the AURA origin to `OLLAMA_ORIGINS` if needed. For LM Studio, enable CORS and use a locally loaded model. [Ollama setup](https://docs.ollama.com/faq) · [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings)
-3. In **Settings → Local reasoning (Ollama or LM Studio)**, enter the server URL and use **Test connection** to list available vision models. Select a model or enter its exact ID manually, then save. In **Generate → Autopilot**, select a local image model and **Local vision model**. Use **Create starting prompt** if you want the local model to draft a prompt, then run Autopilot.
+3. In **Settings → Local reasoning (Ollama or LM Studio)**, enter the server URL and select **Test connection**. AURA filters the list to vision models when the server reports model capabilities. Select a model or enter its exact ID manually, then save.
+4. In **Generate → Autopilot**, select a local image model and **Local vision model**. Enter your prompt and run Autopilot. Use **Create starting prompt** if you want the local model to draft the first prompt.
 
 The local vision model handles prompt creation, image evaluation, and refinement over `POST /v1/chat/completions`. With both local models selected, the browser sends prompts, references, and results only to the loopback servers and the run needs no hosted key. AURA surfaces local failures in Generate without switching providers. [Ollama Chat Completions](https://docs.ollama.com/api/openai-compatibility) · [LM Studio Chat Completions](https://lmstudio.ai/docs/developer/openai-compat/chat-completions)
 
@@ -179,7 +182,7 @@ Batch runs request multiple images per generation. `Nano Banana Pro` fans batch 
 
 Saved Generate results use the provider-run reference image snapshot, so archive metadata and lineage reflect the exact images sent to the model even if the visible reference collection changes later.
 
-Autopilot starts with the prompt in Generate and reuses the image settings and references for every iteration. It scores each image against the goal and uses the best-scoring image's prompt and feedback for any refinement. It keeps that best image as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. With `Qwen Image 2.1` or `FLUX.2 klein 4B`, image inference has no API charge, and the selected OpenAI or Google reasoning model may still incur a charge.
+Autopilot starts with the prompt in Generate and reuses the image settings and references for every iteration. By default it generates the first image and at most one refinement. It scores each image against the goal, including the spelling and legibility of requested text, and uses the best-scoring image's prompt and feedback for any refinement. It keeps that best image as the primary output. Autopilot result slots carry lineage and actual parameter metadata like regular generated results. Hosted reasoning may incur a charge even with a local image model.
 
 Flare is the default image model. Flare and Sunburst share quality, size, background, batch, streaming-preview, and transform-mask controls. Archive images and lineage keep their original model labels. When you reopen a draft or replay a step from GPT Image 2.5, AURA selects the current version of the same variant and restores the compatible controls. GPT Image 2 uses the current Flare for replay. Saved `gpt-5.4` and `gpt-6-sol` reasoning preferences fall back to GPT-6.2 Sol.
 
@@ -245,6 +248,7 @@ The Settings view supports:
 - Local OpenAI API key storage in the browser
 - Local Google Gemini API key storage in the browser
 - Local server URL storage and a connection test that lists reported model IDs or explains HTTP and reachability errors
+- Local reasoning server URL and model ID storage, with a connection test that discovers available vision models
 - Saved-key status feedback, masked key entry, and removal by clearing and saving the field
 - Immediate model availability once the matching provider key or Local server URL is stored
 - A completion notifications toggle that surfaces a desktop notification when a run finishes while the app is in the background
