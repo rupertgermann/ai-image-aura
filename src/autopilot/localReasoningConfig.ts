@@ -16,13 +16,18 @@ export function normalizeLoopbackServerUrl(value: unknown): string | null {
     }
 }
 
+export function normalizeLocalReasoningBaseUrl(value: unknown): string | null {
+    const url = normalizeLoopbackServerUrl(value);
+    if (!url) return null;
+
+    const { origin } = new URL(url);
+    return url === origin || url === `${origin}/v1` ? origin : null;
+}
+
 export function parseLocalReasoningConfig(value: unknown): LocalReasoningConfig | null {
     if (!value || typeof value !== 'object' || !('baseUrl' in value) || !('model' in value)) return null;
 
-    const url = normalizeLoopbackServerUrl(value.baseUrl);
+    const baseUrl = normalizeLocalReasoningBaseUrl(value.baseUrl);
     const model = typeof value.model === 'string' ? value.model.trim() : '';
-    if (!url || !model) return null;
-
-    const { origin } = new URL(url);
-    return url === origin || url === `${origin}/v1` ? { baseUrl: origin, model } : null;
+    return baseUrl && model ? { baseUrl, model } : null;
 }

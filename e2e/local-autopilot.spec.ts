@@ -13,6 +13,86 @@ const firstFeedback = 'Make the title easier to read.';
 const visionModel = 'vision-model:latest';
 const textModel = 'text-only:latest';
 
+const discoveryCases = [
+    {
+        name: 'Ollama',
+        catalog: {
+            '/api/tags': { models: [
+                { name: visionModel, capabilities: ['completion', 'vision'] },
+                { name: 'older-vision:latest' },
+                { name: textModel, capabilities: ['completion'] },
+                { name: 'remote:latest', remote_host: 'https://ollama.com', capabilities: ['vision'] },
+            ] },
+            '/api/show': { capabilities: ['completion', 'vision'] },
+        },
+        modelIds: [visionModel, 'older-vision:latest'],
+        select: visionModel,
+    },
+    {
+        name: 'LM Studio',
+        catalog: {
+            '/api/v1/models': { models: [
+                { type: 'llm', key: 'publisher/vision', capabilities: { vision: true }, loaded_instances: [{ id: 'loaded-vision' }] },
+                { type: 'llm', key: 'publisher/unloaded-vision', capabilities: { vision: true }, loaded_instances: [] },
+                { type: 'llm', key: textModel, capabilities: { vision: false } },
+                { type: 'embedding', key: 'embedding-model' },
+            ] },
+        },
+        modelIds: ['loaded-vision', 'publisher/unloaded-vision'],
+        select: 'loaded-vision',
+    },
+    {
+        name: 'a compatibility endpoint without vision metadata',
+        catalog: { '/v1/models': { data: [{ id: 'custom-model' }] } },
+        modelIds: ['custom-model'],
+        select: 'custom-model',
+    },
+];
+
+for (const discovery of discoveryCases) {
+    test(`lists local reasoning models from ${discovery.name}`, async ({ page, context, baseURL }) => {
+        const catalog: Record<string, unknown> = discovery.catalog;
+        const appOrigin = new URL(baseURL ?? '').origin;
+        const metadataRequests: { path: string; method: string; authorization: string | null }[] = [];
+        await context.route('**/*', async (route) => {
+            const request = route.request();
+            const { origin, pathname } = new URL(request.url());
+            if (origin === appOrigin) return route.continue();
+            if (origin !== reasoningOrigin) return route.abort();
+            const headers = {
+                'access-control-allow-origin': appOrigin,
+                'access-control-allow-methods': 'GET, POST',
+                'access-control-allow-headers': 'content-type',
+            };
+            if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+            metadataRequests.push({ path: pathname, method: request.method(), authorization: await request.headerValue('authorization') });
+            if (!(pathname in catalog)) return route.fulfill({ status: 404, headers });
+            if (pathname === '/api/show') expect(request.postDataJSON()).toEqual({ model: 'older-vision:latest' });
+            return route.fulfill({ headers, json: catalog[pathname] });
+        });
+
+        await page.goto('/');
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+        const section = page.getByRole('region', { name: 'Local reasoning (Ollama or LM Studio)' });
+        const endpoint = section.getByLabel('Reasoning server URL', { exact: true });
+        await endpoint.fill(`${reasoningOrigin}/v1`);
+        await section.getByRole('button', { name: 'Test connection', exact: true }).click();
+        const picker = section.getByRole('combobox', { name: 'Local model ID' });
+        await expect(picker).toBeVisible();
+        for (const id of discovery.modelIds) await expect(picker.getByRole('option', { name: id, exact: true })).toHaveCount(1);
+        for (const id of [textModel, 'embedding-model', 'remote:latest']) await expect(picker.getByRole('option', { name: id, exact: true })).toHaveCount(0);
+        if (discovery.select === 'custom-model') await expect(section.getByRole('status')).toContainText(/vision support could not be verified/i);
+
+        await picker.selectOption(discovery.select);
+        await section.getByRole('button', { name: 'Save local reasoning', exact: true }).click();
+        await page.reload();
+        await expect(endpoint).toHaveValue(reasoningOrigin);
+        await expect(section.getByLabel('Local model ID', { exact: true })).toHaveValue(discovery.select);
+        expect(metadataRequests.every(({ path, method, authorization }) => authorization === null
+            && (method === 'GET' || (method === 'POST' && path === '/api/show')))).toBe(true);
+    });
+}
+
 type EndpointFailure = 'unavailable' | 'text-only' | 'invalid-evaluation' | 'token-limit';
 
 async function mockLocalEndpoints({ context, baseURL, failure }: {
