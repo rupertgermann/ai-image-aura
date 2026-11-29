@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import Presence from '../components/Presence';
 import { Key, Save, AlertCircle, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
 import { normalizeLocalServerUrl } from '../app/providerKeys';
-import { parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import { normalizeLocalReasoningBaseUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import { testLocalReasoningConnection, type LocalReasoningCatalog } from '../autopilot/localReasoningModels';
 import { testLocalServerConnection } from '../image-workflow/LocalImageProvider';
 import type { CompletionNotificationReadiness } from '../app/CompletionNotificationPort';
 
@@ -89,6 +90,11 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     );
 };
 
+type LocalReasoningConnection =
+    | { status: 'testing' }
+    | { status: 'connected'; catalog: LocalReasoningCatalog }
+    | { status: 'failed'; message: string };
+
 function LocalReasoningSection({ config, onSave }: {
     config: LocalReasoningConfig | null;
     onSave: (config: LocalReasoningConfig | null) => void;
@@ -96,9 +102,38 @@ function LocalReasoningSection({ config, onSave }: {
     const [baseUrl, setBaseUrl] = useState(config?.baseUrl ?? '');
     const [model, setModel] = useState(config?.model ?? '');
     const [status, setStatus] = useState<'idle' | 'invalid' | 'saved'>('idle');
+    const [connection, setConnection] = useState<LocalReasoningConnection | null>(null);
     const changed = baseUrl.trim() !== (config?.baseUrl ?? '') || model.trim() !== (config?.model ?? '');
     const hasInput = Boolean(baseUrl.trim() || model.trim());
     const invalid = status === 'invalid';
+    const endpoint = normalizeLocalReasoningBaseUrl(baseUrl);
+    const testing = connection?.status === 'testing';
+    const catalog = connection?.status === 'connected' ? connection.catalog : null;
+    const modelIds = catalog?.modelIds ?? [];
+    const modelSelected = modelIds.includes(model);
+    const modelField = {
+        id: 'local-reasoning-model',
+        className: 'aura-input',
+        disabled: testing,
+        'aria-invalid': invalid,
+        'aria-describedby': invalid ? 'local-reasoning-error' : undefined,
+        onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+            setModel(event.target.value);
+            setStatus('idle');
+        },
+    };
+
+    const handleTest = async () => {
+        if (!endpoint || testing) return;
+        setStatus('idle');
+        setConnection({ status: 'testing' });
+        try {
+            const catalog = await testLocalReasoningConnection(endpoint);
+            setConnection({ status: 'connected', catalog });
+        } catch (error) {
+            setConnection({ status: 'failed', message: error instanceof Error ? error.message : 'Local connection test failed.' });
+        }
+    };
 
     const handleSave = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -126,39 +161,49 @@ function LocalReasoningSection({ config, onSave }: {
             </p>
             <form className="input-section" onSubmit={handleSave} noValidate>
                 <label htmlFor="local-reasoning-url">Reasoning server URL</label>
-                <input
-                    id="local-reasoning-url"
-                    type="url"
-                    placeholder="http://127.0.0.1:11434"
-                    value={baseUrl}
-                    onChange={(event) => {
-                        setBaseUrl(event.target.value);
-                        setStatus('idle');
-                    }}
-                    className="aura-input"
-                    aria-invalid={invalid}
-                    aria-describedby={invalid ? 'local-reasoning-error' : undefined}
-                />
-                <label htmlFor="local-reasoning-model">Local model ID</label>
-                <input
-                    id="local-reasoning-model"
-                    type="text"
-                    value={model}
-                    onChange={(event) => {
-                        setModel(event.target.value);
-                        setStatus('idle');
-                    }}
-                    className="aura-input"
-                    aria-invalid={invalid}
-                    aria-describedby={invalid ? 'local-reasoning-error' : undefined}
-                />
                 <div className="input-group">
-                    <button type="submit" className="btn-amber" disabled={!changed}>
+                    <input
+                        id="local-reasoning-url"
+                        type="url"
+                        placeholder="http://127.0.0.1:11434"
+                        value={baseUrl}
+                        disabled={testing}
+                        onChange={(event) => {
+                            setBaseUrl(event.target.value);
+                            setStatus('idle');
+                            setConnection(null);
+                        }}
+                        className="aura-input"
+                        aria-invalid={invalid}
+                        aria-describedby={invalid ? 'local-reasoning-error' : undefined}
+                    />
+                    <button type="button" className="btn-ghost" onClick={() => { void handleTest(); }} disabled={!endpoint || testing}>
+                        {testing ? 'Testing…' : 'Test connection'}
+                    </button>
+                </div>
+                <label htmlFor="local-reasoning-model">Local model ID</label>
+                {modelIds.length > 0 ? (
+                    <select {...modelField} value={modelSelected ? model : ''}>
+                        <option value="" disabled>Select a model</option>
+                        {modelIds.map((id) => <option key={id} value={id}>{id}</option>)}
+                    </select>
+                ) : <input {...modelField} type="text" value={model} />}
+                <div className="input-group">
+                    <button type="submit" className="btn-amber" disabled={!changed || testing || (modelIds.length > 0 && !modelSelected)}>
                         <Save size={18} />
                         {!hasInput && config ? 'Disconnect local reasoning' : 'Save local reasoning'}
                     </button>
                     {status === 'saved' && <span role="status">{config ? 'Local reasoning settings saved.' : 'Local reasoning disconnected.'}</span>}
                 </div>
+                {connection?.status === 'failed' && <div className="warning-box" role="alert">
+                    <AlertCircle size={16} />{connection.message}
+                </div>}
+                {catalog && <div className={modelIds.length > 0 && catalog.visionVerified ? 'success-box' : 'warning-box'} role="status">
+                    {modelIds.length > 0 && catalog.visionVerified ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                    <span>{modelIds.length > 0
+                        ? (catalog.visionVerified ? 'Connected. Vision models loaded.' : 'Connected. Vision support could not be verified.')
+                        : (catalog.visionVerified ? 'Connected. No vision-capable models found.' : 'Connected. No model IDs reported.')}</span>
+                </div>}
                 {invalid && <div id="local-reasoning-error" className="warning-box" role="alert">
                     <AlertCircle size={16} />Enter a loopback server URL and a vision model ID.
                 </div>}
