@@ -133,6 +133,7 @@ test('an all-failed run keeps a stored batch that arrives during the run', async
     }
     await expect(page.getByRole('alert')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('retained-batch-after-failure.png') });
+    await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
     await expect(result).toHaveJSProperty('naturalWidth', 32);
     await expect(page.getByRole('button', { name: 'Save to Archive', exact: true })).toBeEnabled();
     await page.reload();

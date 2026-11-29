@@ -122,8 +122,9 @@ test('a failed generation preserves completed batch results and can be retried',
     await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByRole('alert')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('generation-failure.png'), fullPage: true });
-    await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(2);
     await expect(page.getByRole('alert')).toHaveText('OpenAI API Error: 502');
+    await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'Save all', exact: true })).toBeEnabled();
     await page.screenshot({ path: testInfo.outputPath('generation-error-retained-batch.png'), fullPage: true });
     await page.reload();
@@ -153,6 +154,7 @@ test('a first failed batch shows slot errors and a partial retry keeps its succe
     await expect(page.getByText('OpenAI API Error: 502', { exact: true })).toHaveCount(2);
     await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('first-batch-failure.png'), fullPage: true });
+    await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Generate 2 images', exact: true }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByRole('img', { name: 'Generated result 1', exact: true })).toHaveJSProperty('naturalWidth', 128);
@@ -212,9 +214,11 @@ test('malformed Gemini reasoning shows a deliberate error and can be retried', a
     await page.getByLabel('Reasoning model', { exact: true }).selectOption('gemini-2.5-flash');
     await page.getByLabel('Goal', { exact: true }).fill('Keep the colored squares');
     await page.getByRole('button', { name: 'Create starting prompt', exact: true }).click();
-    await expect(page.getByText('Malformed response from Google Gemini', { exact: true })).toBeVisible();
+    const errorDialog = page.getByRole('dialog', { name: 'Generate error' });
+    await expect(errorDialog.getByRole('alert')).toHaveText('Malformed response from Google Gemini');
+    await page.screenshot({ path: testInfo.outputPath('gemini-error.png'), fullPage: true, animations: 'disabled' });
+    await errorDialog.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByLabel('Starting prompt', { exact: true })).toHaveValue(prompt);
-    await page.screenshot({ path: testInfo.outputPath('gemini-error.png'), fullPage: true });
     await page.getByRole('button', { name: 'Create starting prompt', exact: true }).click();
     await expect(page.getByLabel('Starting prompt', { exact: true })).toHaveValue('Four colored squares on paper');
     await expect(page.getByText('Malformed response from Google Gemini', { exact: true })).toHaveCount(0);
@@ -257,10 +261,11 @@ test('malformed Google image candidates and parts show deliberate errors and all
     for (let attempt = 0; attempt < malformedResponses.length; attempt += 1) {
         await page.getByRole('button', { name: 'Generate image', exact: true }).click();
         await expect(page.getByRole('alert')).toHaveText('Malformed response from Google Gemini');
+        if (attempt === 0) await page.screenshot({ path: testInfo.outputPath('malformed-google-image.png'), fullPage: true });
+        await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
         await expect(page.getByRole('button', { name: 'Generate image', exact: true })).toBeEnabled();
         await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toHaveCount(0);
     }
-    await page.screenshot({ path: testInfo.outputPath('malformed-google-image.png'), fullPage: true });
     await page.getByRole('button', { name: 'Generate image', exact: true }).click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toHaveJSProperty('naturalWidth', 128);
     await expect(page.getByRole('alert')).toHaveCount(0);

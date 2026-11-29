@@ -7,6 +7,7 @@ import { addGeneratedResultAsReferenceFromAction, useGenerateController, type Ge
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { useReferenceImageCollection } from '../references/useReferenceImageCollection';
 import ConfirmModal from '../components/ConfirmModal';
+import Modal from '../components/Modal';
 import ReferenceImageModal from '../components/ReferenceImageModal';
 import PaletteSelect from '../components/PaletteSelect';
 import Presence from '../components/Presence';
@@ -164,6 +165,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         loading,
         saving,
         error,
+        dismissError,
         autopilotPreview,
         autopilotSummary,
         translatingGoal,
@@ -240,17 +242,13 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         addReferenceFiles(files);
     };
 
-    const handleTranslateGoal = async () => {
+    const handleTranslateGoal = () => {
         if (!reasoningReady || !goal.trim()) {
             return;
         }
 
         setAutopilotNotice(null);
-        try {
-            await translateGoal(goal);
-        } catch (translationError) {
-            setAutopilotNotice(translationError instanceof Error ? translationError.message : 'Failed to translate goal');
-        }
+        void translateGoal(goal);
     };
 
     const handleRunAutopilot = async () => {
@@ -425,10 +423,12 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     <label htmlFor="autopilot-goal">Goal</label>
                                     <button
                                         className="btn-ghost autopilot-inline-btn"
-                                        onClick={() => { void handleTranslateGoal(); }}
+                                        onClick={handleTranslateGoal}
                                         disabled={!goal.trim() || !reasoningReady || translatingGoal || loading}
+                                        aria-busy={translatingGoal}
                                     >
-                                        {translatingGoal ? 'Creating prompt...' : 'Create starting prompt'}
+                                        {translatingGoal && <Loader2 className="spin" size={16} aria-hidden="true" />}
+                                        {translatingGoal ? 'Creating prompt…' : 'Create starting prompt'}
                                     </button>
                                 </div>
                                 <textarea
@@ -671,7 +671,6 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                     )}
                     {imageModelReferenceWarning && <div key="reference-warning" className="info-message">{imageModelReferenceWarning}</div>}
                     {resultReferenceCapacityMessage && successfulBatchResults.length > 0 && <div key="reference-capacity" className="info-message">{resultReferenceCapacityMessage}</div>}
-                    {error && <div key="error" role="alert" className="error-message">{error}</div>}
                     {autopilotNotice && <div key="notice" className="info-message">{autopilotNotice}</div>}</Presence>
                 </section>
 
@@ -811,6 +810,18 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                 onCancel={() => setPendingAction(null)}
                 onConfirm={() => { if (pendingAction) performAction(pendingAction); }}
             />
+
+            {error && <Modal label="Generate error" onClose={dismissError}>
+                <div className="modal-content confirm-dialog generate-error-dialog">
+                    <div className="confirm-body">
+                        <h3>Generate error</h3>
+                        <p role="alert">{error}</p>
+                        <div className="confirm-actions">
+                            <button className="btn-primary" autoFocus onClick={dismissError}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            </Modal>}
 
             <Presence>{viewingReferenceIndex !== null && (
                 <ReferenceImageModal
