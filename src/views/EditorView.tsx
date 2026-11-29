@@ -52,6 +52,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const [maskTool, setMaskTool] = useState<'brush' | 'eraser'>('brush');
     const [maskBrushSize, setMaskBrushSize] = useState(32);
     const [transformMaskFile, setTransformMaskFile] = useState<File | null>(null);
+    const [requiresReplayMask, setRequiresReplayMask] = useState(Boolean(replay?.mask));
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const maskTargetKeyRef = useRef<string | null>(null);
     const maskOperationRef = useRef(0);
@@ -59,6 +60,8 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const activeModel = resolveImageModelConfig(aiEditModel);
     const imageCredential = getProviderCredential(activeModel.provider);
     const supportsTransformMask = imageModelSupportsTransformMask(aiEditModel);
+    const waitingForReplayMask = requiresReplayMask && (!supportsTransformMask || !transformMaskFile);
+    const maskStatus = maskError ?? (waitingForReplayMask ? 'Paint a mask or choose to continue without one.' : null);
     const {
         draftLoading,
         importing,
@@ -127,58 +130,58 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     useEffect(() => { onBusyChange(aiLoading || saving || importing); }, [aiLoading, saving, importing, onBusyChange]);
 
     const targetKey = getMaskTargetKey(image?.id, draft);
+    const resetMask = (message: string | null) => {
+        maskTargetKeyRef.current = null;
+        maskOperationRef.current += 1;
+        setTransformMaskFile(null);
+        setMaskTargetUrl(null);
+        setMaskEditorOpen(false);
+        setMaskLoading(false);
+        setMaskError(message);
+    };
     const syncMaskTarget = useEffectEvent(() => {
         if (maskTargetKeyRef.current !== null && maskTargetKeyRef.current !== targetKey) {
-            maskTargetKeyRef.current = null;
-            maskOperationRef.current += 1;
-            setTransformMaskFile(null);
-            setMaskTargetUrl(null);
-            setMaskEditorOpen(false);
-            setMaskLoading(false);
-            setMaskError('Transform target changed. The mask was cleared; repaint it for this target.');
+            resetMask('Transform target changed. The mask was cleared; repaint it for this target.');
         }
     });
     useEffect(() => { syncMaskTarget(); }, [targetKey]);
     useEffect(() => () => { maskOperationRef.current += 1; }, []);
 
     const restoreReplayMask = useEffectEvent(() => {
+        setRequiresReplayMask(Boolean(replay?.mask));
         if (!replay) return;
         if (replay.model) setAiEditModel(replay.model);
         if (replay.prompt) setAiPrompt(replay.prompt);
-        maskOperationRef.current += 1;
         let replayTargetKey = targetKey;
-        if (draft && replay.maskTargetLayerIds) {
-            const recordedIds = new Set(replay.maskTargetLayerIds);
+        const target = replay.mask?.target;
+        if (draft && target && target.kind !== 'legacy') {
+            const recordedIds = new Set(target.kind === 'selected-layers' ? target.layerIds : []);
             const selectedLayers = draft.layerStack.layers.filter((layer) => layer.visible && recordedIds.has(layer.id));
-            if (selectedLayers.length !== recordedIds.size || (recordedIds.size > 0 && selectedLayers.every((layer) => layer.kind === 'base'))) {
-                maskTargetKeyRef.current = null;
-                setTransformMaskFile(null);
-                setMaskTargetUrl(null);
-                setMaskEditorOpen(false);
-                setMaskLoading(false);
-                setMaskError('The saved mask target is unavailable. Choose a target and paint a new mask.');
+            if (target.kind === 'selected-layers' && (
+                selectedLayers.length !== recordedIds.size || selectedLayers.every((layer) => layer.kind === 'base')
+            )) {
+                resetMask('The saved mask target is unavailable. Choose a target and paint a new mask.');
                 return;
             }
             const selectedLayerIds = selectedLayers.map((layer) => layer.id);
             selectLayers(selectedLayerIds);
             replayTargetKey = getMaskTargetKey(image?.id, { ...draft, selectedLayerIds });
         }
-        maskTargetKeyRef.current = replay.maskImage ? replayTargetKey : null;
-        setTransformMaskFile(replay.maskImage ?? null);
+        maskOperationRef.current += 1;
+        maskTargetKeyRef.current = replay.mask ? replayTargetKey : null;
+        setTransformMaskFile(replay.mask?.image ?? null);
         setMaskError(null);
     });
     useEffect(() => {
         if (!draftLoading) restoreReplayMask();
     }, [replay, draftLoading]);
 
-    useEffect(() => {
+    const clearUnsupportedMask = useEffectEvent(() => {
         if (!supportsTransformMask) {
-            maskOperationRef.current += 1;
-            maskTargetKeyRef.current = null;
-            setTransformMaskFile(null);
-            setMaskEditorOpen(false);
+            resetMask(null);
         }
-    }, [supportsTransformMask]);
+    });
+    useEffect(() => { clearUnsupportedMask(); }, [supportsTransformMask]);
 
     useEffect(() => () => {
         if (maskTargetUrl) {
@@ -293,6 +296,15 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         }
         setTransformMaskFile(null);
         setMaskError(null);
+    };
+
+    const continueWithoutMask = () => {
+        clearTransformMask();
+        setRequiresReplayMask(false);
+    };
+
+    const handleAiEdit = async () => {
+        if (!waitingForReplayMask && await applyAiEdit()) setRequiresReplayMask(false);
     };
 
     const applyTransformMask = async () => {
@@ -589,33 +601,35 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 style={{ minHeight: '100px', resize: 'vertical' }}
                                 disabled={aiLoading || !imageCredential || !isCanvasReady}
                             />
-                            {supportsTransformMask && (
+                            {(supportsTransformMask || waitingForReplayMask) && (
                                 <div className="transform-mask-controls">
-                                    <button
-                                        className={`btn-ghost ${transformMaskFile ? 'active' : ''}`}
-                                        type="button"
-                                        onClick={() => { void openMaskEditor(); }}
-                                        disabled={aiLoading || !isCanvasReady || !draft}
-                                    >
-                                        <Paintbrush size={16} /> {transformMaskFile ? 'Edit Mask' : 'Mask'}
-                                    </button>
-                                    {transformMaskFile && (
+                                    {supportsTransformMask && (
+                                        <button
+                                            className={`btn-ghost ${transformMaskFile ? 'active' : ''}`}
+                                            type="button"
+                                            onClick={() => { void openMaskEditor(); }}
+                                            disabled={aiLoading || !isCanvasReady || !draft}
+                                        >
+                                            <Paintbrush size={16} /> {transformMaskFile ? 'Edit Mask' : 'Mask'}
+                                        </button>
+                                    )}
+                                    {(transformMaskFile || waitingForReplayMask) && (
                                         <button
                                             className="btn-ghost"
                                             type="button"
-                                            onClick={clearTransformMask}
+                                            onClick={continueWithoutMask}
                                             disabled={aiLoading}
                                         >
-                                            <X size={16} /> Clear Mask
+                                            <X size={16} /> {waitingForReplayMask ? 'Continue without mask' : 'Clear Mask'}
                                         </button>
                                     )}
                                 </div>
                             )}
-                            {maskError && !maskEditorOpen && <div className="info-message mini" role="status">{maskError}</div>}
+                            {maskStatus && !maskEditorOpen && <div className="info-message mini" role="status">{maskStatus}</div>}
                             <button
                                 className="btn-amber"
-                                onClick={() => { void applyAiEdit(); }}
-                                disabled={importing || aiLoading || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
+                                onClick={() => { void handleAiEdit(); }}
+                                disabled={importing || aiLoading || waitingForReplayMask || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
                                 style={{ width: '100%' }}
                             >
                                 {aiLoading ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}

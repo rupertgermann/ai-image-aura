@@ -9,6 +9,9 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
     const imageName = 'Offset layer mask fixture';
     const prompt = 'Paint the selected region blue';
     const masks: Buffer[] = [];
+    let editRequests = 0;
+    let checkpointName = 'flux-2-klein-4b-Q8_0.gguf';
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
     await page.goto('/');
     const fixture = await page.evaluate(async ({ geometry, imageName, model, localOrigin }) => {
         const { x, y, width, height, side } = geometry;
@@ -22,10 +25,11 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
             context.fillRect(0, 0, width, height);
             return canvas.toDataURL();
         };
-        const base = paint(side, side, '#008000');
+        const base = paint(side, side, '#00800080');
         const decal = paint(width, height, '#e01020');
         const result = paint(width, height, '#2060ff');
-        paint(side, side, '#008000');
+        const replayResult = paint(width, height, '#ffd020');
+        paint(side, side, '#00800080');
         context.fillStyle = '#e01020';
         context.fillRect(x, y, width, height);
         const source = canvas.toDataURL();
@@ -40,18 +44,17 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
                 { ...common, id: 'decal', name: 'Decal', kind: 'uploaded', assetUrl: decal, x, y, width, height, locked: false },
             ] },
         });
-        return { source, result };
+        return { source, result, replayResult };
     }, { geometry, imageName, model, localOrigin });
-    await context.route('**/*', async (route) => {
+    await context.route(`${localOrigin}/**`, async (route) => {
         const request = route.request();
-        const { origin, pathname } = new URL(request.url());
-        if (origin === baseURL) return route.continue();
-        if (origin !== localOrigin) return route.abort();
+        const { pathname } = new URL(request.url());
         const headers = { 'access-control-allow-origin': baseURL ?? '' };
         if (pathname === '/sdcpp/v1/capabilities') {
-            return route.fulfill({ headers, json: { features: { init_image: true, mask_image: true } } });
+            return route.fulfill({ headers, json: { model: { name: checkpointName }, features: { init_image: true, mask_image: true } } });
         }
         if (pathname !== '/v1/images/edits') return route.abort();
+        editRequests++;
         const form = await new Response(new Uint8Array(request.postDataBuffer() ?? []), {
             headers: { 'content-type': request.headers()['content-type'] },
         }).formData();
@@ -59,13 +62,25 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
         expect(form.get('size')).toBe(`${geometry.width}x${geometry.height}`);
         if (!(mask instanceof File)) throw new Error('Local edit was missing its mask');
         masks.push(Buffer.from(await mask.arrayBuffer()));
-        return route.fulfill({ headers, json: { data: [{ b64_json: fixture.result.split(',')[1] }] } });
+        const result = masks.length === 1 ? fixture.result : fixture.replayResult;
+        return route.fulfill({ headers, json: { data: [{ b64_json: result.split(',')[1] }] } });
     });
 
     await page.reload();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Archive', exact: true }).click();
     const archiveCards = page.getByRole('button', { name: `Open image: ${imageName}`, exact: true });
     const details = page.getByRole('dialog', { name: 'Image details' });
+    const saveCopyAndReload = async (expectedImageCount: number) => {
+        await expect(page.getByLabel('AI result name')).toBeVisible();
+        await page.getByRole('button', { name: 'Save as copy', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+        await page.reload();
+        await expect(archiveCards).toHaveCount(expectedImageCount);
+        await archiveCards.first().click();
+        const saved = await details.locator('img.modal-image').getAttribute('src');
+        if (!saved) throw new Error('Saved Archive image is missing');
+        return saved;
+    };
     await archiveCards.first().click();
     await details.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByRole('button', { name: 'Decal 100%', exact: true }).click();
@@ -81,16 +96,14 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
         return element.toDataURL();
     });
     await page.getByRole('button', { name: 'Apply Mask', exact: true }).click();
-    await page.getByRole('button', { name: 'Transform with AI', exact: true }).click();
-    await expect(page.getByLabel('AI result name')).toBeVisible();
-    await page.getByRole('button', { name: 'Save as copy', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
-    await page.reload();
-    await expect(archiveCards).toHaveCount(2);
-    await archiveCards.first().click();
-    const saved = await details.locator('img.modal-image').getAttribute('src');
-    if (!saved) throw new Error('Saved Archive image is missing');
-    const counts = await page.evaluate(async ({ before, after, maskUrl, geometry }) => {
+    const transform = page.getByRole('button', { name: 'Transform with AI', exact: true });
+    await transform.click();
+    await expect(page.getByRole('alert').filter({ hasText: /reports FLUX\.2 klein 4B.*Qwen Image 2\.1 is selected/ })).toBeVisible();
+    expect(editRequests).toBe(0);
+    checkpointName = 'qwen_image_2.1_turbo_Q8_0.gguf';
+    await transform.click();
+    const saved = await saveCopyAndReload(2);
+    const compareMaskedPixels = (before: string, after: string) => page.evaluate(async ({ before, after, maskUrl, geometry }) => {
         const decode = async (url: string) => {
             const bitmap = await createImageBitmap(await (await fetch(url)).blob());
             const canvas = document.createElement('canvas');
@@ -116,7 +129,8 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
             }
         }
         return { changedPainted, changedUnpainted };
-    }, { before: fixture.source, after: saved, maskUrl, geometry });
+    }, { before, after, maskUrl, geometry });
+    const counts = await compareMaskedPixels(fixture.source, saved);
     await writeFile(testInfo.outputPath('selected-layer-mask-pixels.json'), JSON.stringify(counts, null, 2));
     expect(counts.changedUnpainted).toBe(0);
     expect(counts.changedPainted).toBeGreaterThan(0);
@@ -127,8 +141,27 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
     await expect(canvas).toHaveJSProperty('width', geometry.width);
     await expect(canvas).toHaveJSProperty('height', geometry.height);
     await page.getByRole('button', { name: 'Close mask editor', exact: true }).click();
-    await page.getByRole('button', { name: 'Transform with AI', exact: true }).click();
+    await transform.click();
     await expect.poll(() => masks.length).toBe(2);
     expect(masks[1].equals(masks[0])).toBe(true);
-    await expect(page.getByLabel('AI result name')).toBeVisible();
+    const replayed = await saveCopyAndReload(3);
+    const replayedCounts = await compareMaskedPixels(saved, replayed);
+    await writeFile(testInfo.outputPath('replayed-selected-layer-mask-pixels.json'), JSON.stringify(replayedCounts, null, 2));
+    expect(replayedCounts.changedUnpainted).toBe(0);
+    expect(replayedCounts.changedPainted).toBeGreaterThan(0);
+
+    await details.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: 'Hide Decal', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    await page.reload();
+    await expect(archiveCards).toHaveCount(3);
+    await archiveCards.first().click();
+    await details.getByRole('button', { name: 'Load in Editor', exact: true }).last().click();
+    await expect(page.getByRole('status').filter({ hasText: 'The saved mask target is unavailable.' })).toBeVisible();
+    await expect(transform).toBeDisabled();
+    expect(editRequests).toBe(2);
+    await page.getByRole('button', { name: 'Continue without mask', exact: true }).click();
+    await expect(transform).toBeEnabled();
+    expect(editRequests).toBe(2);
 });

@@ -1,9 +1,11 @@
 import type { ImageProvider, ImageProviderRequest, ImageProviderResponse } from './ImageProvider';
 import { normalizeLoopbackServerUrl } from '../autopilot/localReasoningConfig';
 import { encodeProviderTransformMask } from '../editor/transformMask';
+import { FLUX_2_KLEIN_4B_IMAGE_MODEL, IMAGE_MODEL_REGISTRY, QWEN_IMAGE_2_1_IMAGE_MODEL } from '../utils/openaiModels';
 
 const CLEAR_INIT_IMAGE = ' <sd_cpp_extra_args>{"init_image":null}</sd_cpp_extra_args>';
 const CAPABILITIES_PATH = '/sdcpp/v1/capabilities';
+const MASK_CHECKPOINT_SLUGS = [QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL] satisfies (keyof typeof IMAGE_MODEL_REGISTRY)[];
 
 export type LocalServerConnectionResult =
     | { status: 'connected'; modelIds: string[] }
@@ -126,20 +128,38 @@ async function requireLocalMaskSupport({ serverUrl, model, fetchImpl, redirect }
     redirect: RequestRedirect | undefined;
 }) {
     let reachedServer = false;
+    let unidentifiedModelSupportsMasks = false;
+    let conflictingModel: ReturnType<typeof identifyLocalCheckpoint>;
     for (const path of [CAPABILITIES_PATH, `/upstream/${encodeURIComponent(model.apiModel)}${CAPABILITIES_PATH}`]) {
         const response = await fetchImpl(`${serverUrl}${path}`, { redirect }).catch(() => null);
         if (!response) continue;
         reachedServer = true;
         if (!response.ok) continue;
         const capabilities: unknown = await response.json().catch(() => null);
-        const features = capabilities && typeof capabilities === 'object' && 'features' in capabilities ? capabilities.features : null;
+        if (!capabilities || typeof capabilities !== 'object' || !('features' in capabilities)) continue;
+        const { features } = capabilities;
         if (features && typeof features === 'object'
             && 'mask_image' in features && features.mask_image === true
             && 'init_image' in features && features.init_image === true) {
-            return;
+            const reportedModel = identifyLocalCheckpoint(capabilities);
+            if (reportedModel === model.apiModel) return;
+            if (reportedModel) conflictingModel = reportedModel;
+            else unidentifiedModelSupportsMasks = true;
         }
     }
 
     if (!reachedServer) throw new Error(`Could not reach the local image server at ${serverUrl}.`);
+    if (conflictingModel) {
+        throw new Error(`The local image server reports ${IMAGE_MODEL_REGISTRY[conflictingModel].label}, but ${model.label} is selected. Check your local server URL and llama-swap model routing.`);
+    }
+    if (unidentifiedModelSupportsMasks) return;
     throw new Error(`Painted masks for ${model.label} require the stable-diffusion.cpp server from scripts/qwen-sd-server.sh. Check your local server URL and llama-swap model routing.`);
+}
+
+function identifyLocalCheckpoint(capabilities: object) {
+    const checkpoint = 'model' in capabilities ? capabilities.model : null;
+    if (!checkpoint || typeof checkpoint !== 'object' || !('name' in checkpoint) || typeof checkpoint.name !== 'string') return undefined;
+
+    const modelName = checkpoint.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return MASK_CHECKPOINT_SLUGS.find((slug) => modelName.startsWith(slug.replace(/[^a-z0-9]/g, '')));
 }

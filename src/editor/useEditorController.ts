@@ -101,6 +101,7 @@ export function useEditorController({
 
             commitDraft(nextDraft);
             setAiPrompt('');
+            return true;
         } catch (err: unknown) {
             setAiError(err instanceof Error ? err.message : 'AI Edit failed');
         } finally {
