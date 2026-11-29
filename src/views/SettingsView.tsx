@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Presence from '../components/Presence';
+import ProjectLinks from '../components/ProjectLinks';
 import { Key, Save, AlertCircle, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
 import { normalizeLocalServerUrl } from '../app/providerKeys';
 import { normalizeLocalReasoningBaseUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
@@ -85,6 +86,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                     />
                     <span>Notify when runs finish in the background</span>
                 </label>
+            </section>
+
+            <section className="settings-section glass-panel mobile-about">
+                <div className="section-title">
+                    <h2>About</h2>
+                </div>
+                <ProjectLinks className="project-links" />
             </section>
         </div>
     );
