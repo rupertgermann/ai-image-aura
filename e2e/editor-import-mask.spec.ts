@@ -193,8 +193,13 @@ async function paintMask(page: Page) {
     await canvas.click({ position: { x: 32, y: 32 } });
     await page.getByRole('button', { name: 'Eraser', exact: true }).click();
     await canvas.click({ position: { x: 32, y: 32 } });
+    const paintedMask = await canvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Canvas unavailable');
+        return element.toDataURL();
+    });
     await page.getByRole('button', { name: 'Apply Mask', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Transform mask' })).toBeHidden();
+    return paintedMask;
 }
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -250,9 +255,18 @@ for (const order of [['a', 'b'], ['b', 'a']]) {
 }
 
 for (const model of [OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL]) {
-    test(`painted and replayed mask selects editable pixels for ${model}`, async ({ page }, testInfo) => {
+    test(`painted and replayed mask limits the saved edit for ${model}`, async ({ page }, testInfo) => {
         await seedEditor(page);
-        const masks: string[] = [];
+        const providerResult = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 128;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Canvas unavailable');
+            context.fillStyle = '#185dc7';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL().split(',')[1];
+        });
+        const edits: { source: string; mask: string }[] = [];
         await page.route('https://api.openai.com/v1/images/edits', async (route) => {
             const request = route.request();
             const form = await new Response(new Uint8Array(request.postDataBuffer() ?? []), { headers: { 'content-type': request.headers()['content-type'] } }).formData();
@@ -260,49 +274,73 @@ for (const model of [OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL]) {
             const source = form.get('image[]');
             const mask = form.get('mask');
             if (!(source instanceof File) || !(mask instanceof File)) throw new Error('Missing edit source/mask');
-            masks.push(Buffer.from(await mask.arrayBuffer()).toString('base64'));
-            await route.fulfill({ json: { data: [{ b64_json: Buffer.from(await source.arrayBuffer()).toString('base64') }] } });
+            edits.push({
+                source: Buffer.from(await source.arrayBuffer()).toString('base64'),
+                mask: Buffer.from(await mask.arrayBuffer()).toString('base64'),
+            });
+            await route.fulfill({ json: { data: [{ b64_json: providerResult }] } });
         });
         await page.locator('.ai-edit-section > summary').click();
-        await page.locator('.editor-container').getByLabel('Image model', { exact: true }).selectOption(model);
-        await paintMask(page);
-        await page.getByLabel('AI transformation prompt').fill('Change only the painted area');
-        await page.getByRole('button', { name: 'Transform with AI', exact: true }).click();
-        await expect(page.getByLabel('AI result name', { exact: true })).toBeVisible();
-        const inspectMask = (base64: string) => page.evaluate(async (base64) => {
-            const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
-            const canvas = document.createElement('canvas');
-            canvas.width = bitmap.width; canvas.height = bitmap.height;
-            const context = canvas.getContext('2d');
-            if (!context) throw new Error('Canvas unavailable');
-            context.drawImage(bitmap, 0, 0); bitmap.close();
-            return { width: canvas.width, height: canvas.height, painted: context.getImageData(64, 64, 1, 1).data[3], erased: context.getImageData(32, 32, 1, 1).data[3], untouched: context.getImageData(4, 4, 1, 1).data[3] };
-        }, base64);
-        expect(await inspectMask(masks[0])).toEqual({ width: 128, height: 128, painted: 0, erased: 255, untouched: 255 });
-        await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-        await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
-        await page.evaluate(async ({ imageId, model }) => {
-            const storePath = '/src/archive/ArchiveStore.ts';
-            const providerPath = '/src/image-workflow/OpenAiImageProvider.ts';
-            const modelPath = '/src/utils/openaiModels.ts';
-            const filePath = '/src/utils/file.ts';
-            const lineagePath = '/src/lineage/LineageStore.ts';
-            const replayPath = '/src/lineage/replayLineageStep.ts';
-            const { archiveStore } = await import(storePath);
-            const { openAiImageProvider } = await import(providerPath);
-            const { resolveImageModelConfig } = await import(modelPath);
-            const { dataURLtoFile } = await import(filePath);
-            const image = await archiveStore.get(imageId);
-            const { lineageStore } = await import(lineagePath);
-            const { buildEditorReplay } = await import(replayPath);
-            const steps = await lineageStore.getByArchiveImageId(imageId);
-            const replay = steps.map(buildEditorReplay).find((replay: { maskImage?: File } | null) => replay?.maskImage);
-            if (!replay?.maskImage) throw new Error('Saved lineage mask missing');
-            await openAiImageProvider.edit({ credential: 'synthetic-never-sent', model: resolveImageModelConfig(model), prompt: 'Replay saved mask', referenceImages: [dataURLtoFile(image.url, 'source.png')], maskImage: replay.maskImage });
-        }, { imageId, model });
-        expect(masks).toHaveLength(2);
-        expect(await inspectMask(masks[1])).toEqual(await inspectMask(masks[0]));
-        await writeFile(testInfo.outputPath('outgoing-mask.png'), Buffer.from(masks[0], 'base64'));
+        const modelPicker = page.locator('.editor-container').getByLabel('Image model', { exact: true });
+        await modelPicker.selectOption(model);
+        const paintedMask = await paintMask(page);
+        const editPrompt = 'Change only the painted area';
+        await page.getByLabel('AI transformation prompt').fill(editPrompt);
+        const archiveCards = page.getByRole('button', { name: `Open image: ${prompt}`, exact: true });
+        const details = page.getByRole('dialog', { name: 'Image details' });
+        for (const [index, operation] of ['edit', 'replay'].entries()) {
+            await page.getByRole('button', { name: 'Transform with AI', exact: true }).click();
+            await expect(page.getByLabel('AI result name', { exact: true })).toBeVisible();
+            expect(edits).toHaveLength(index + 1);
+            await page.getByRole('button', { name: 'Save as copy', exact: true }).click();
+            await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+            await page.reload();
+            await expect(archiveCards).toHaveCount(index + 2);
+            await archiveCards.first().click();
+            const result = await details.locator('img.modal-image').getAttribute('src');
+            if (!result) throw new Error('Saved Archive image is missing');
+            const pixels = await page.evaluate(async ({ source, mask, paintedMask, result }) => {
+                const decode = async (url: string) => {
+                    const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+                    const canvas = document.createElement('canvas');
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                    const context = canvas.getContext('2d');
+                    if (!context) throw new Error('Canvas unavailable');
+                    context.drawImage(bitmap, 0, 0);
+                    bitmap.close();
+                    return context.getImageData(0, 0, canvas.width, canvas.height);
+                };
+                const [before, sentMask, brush, after] = await Promise.all([
+                    decode(`data:image/png;base64,${source}`), decode(`data:image/png;base64,${mask}`), decode(paintedMask), decode(result),
+                ]);
+                if ([before, sentMask, brush, after].some(({ width, height }) => width !== 128 || height !== 128)) {
+                    throw new Error('Expected matching 128 × 128 image dimensions');
+                }
+                let changedUnpainted = 0;
+                for (let pixel = 0; pixel < before.data.length; pixel += 4) {
+                    if (brush.data[pixel + 3] === 0 && [0, 1, 2, 3].some((channel) => before.data[pixel + channel] !== after.data[pixel + channel])) {
+                        changedUnpainted++;
+                    }
+                }
+                const center = 4 * (64 * 128 + 64);
+                return {
+                    changedUnpainted,
+                    painted: sentMask.data[center + 3],
+                    erased: sentMask.data[4 * (32 * 128 + 32) + 3],
+                    untouched: sentMask.data[4 * (4 * 128 + 4) + 3],
+                    center: Array.from(after.data.slice(center, center + 4)),
+                };
+            }, { ...edits[index], paintedMask, result });
+            expect(pixels).toEqual({ changedUnpainted: 0, painted: 0, erased: 255, untouched: 255, center: [24, 93, 199, 255] });
+            if (operation === 'edit') {
+                await details.getByRole('button', { name: 'Load in Editor', exact: true }).click();
+                await expect(page.getByLabel('AI transformation prompt')).toHaveValue(editPrompt);
+                await expect(modelPicker).toHaveValue(model);
+            }
+        }
+        expect(edits[1].mask).toBe(edits[0].mask);
+        await writeFile(testInfo.outputPath('outgoing-mask.png'), Buffer.from(edits[0].mask, 'base64'));
         await page.screenshot({ path: testInfo.outputPath('mask-saved.png'), fullPage: true });
     });
 }

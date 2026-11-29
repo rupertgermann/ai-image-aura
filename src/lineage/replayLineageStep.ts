@@ -6,8 +6,10 @@ import type { LineageStep } from './LineageStore';
 import { readLineageImageModel } from './generateLineageMetadata';
 import { readAutopilotGenerateReplayMetadata } from './autopilotLineageMetadata';
 import {
+    readEditorLineageAiTransformTarget,
     readEditorLineageEditPrompt,
     readEditorLineageImageModel,
+    readEditorLineageLayers,
     readEditorLineageTransformMask,
 } from './editorLineageMetadata';
 import { dataURLtoFile } from '../utils/file';
@@ -19,6 +21,7 @@ export interface EditorReplay {
     prompt: string | null;
     model: ImageModelSlug | null;
     maskImage?: File;
+    maskTargetLayerIds?: string[];
 }
 
 type GenerateReplayMetadata = ReturnType<typeof readAutopilotGenerateReplayMetadata>;
@@ -38,12 +41,23 @@ export function buildEditorReplay(step: LineageStep): EditorReplay | null {
 
     const transformMask = readEditorLineageTransformMask(step.metadata);
     const dataUrl = transformMask?.dataUrl;
+    const targetMode = readEditorLineageAiTransformTarget(step.metadata).mode;
+    const resultId = readEditorLineageLayers(step.metadata).aiResultLayer?.id;
+    const selectedIds = [
+        ...(transformMask?.targetLayerIds ?? []),
+        ...(resultId ? [resultId] : []),
+    ];
+    const maskTargetLayerIds = targetMode === 'whole-composition' ? []
+        : targetMode === 'selected-layers' && selectedIds.length ? selectedIds : undefined;
 
     const model = readEditorLineageImageModel(step.metadata)?.slug;
     return {
         prompt: readEditorLineageEditPrompt(step.metadata),
         model: model ? sanitizeImageModel(model) : null,
-        ...(dataUrl ? { maskImage: dataURLtoFile(dataUrl, 'transform-mask.png') } : {}),
+        ...(dataUrl ? {
+            maskImage: dataURLtoFile(dataUrl, 'transform-mask.png'),
+            ...(maskTargetLayerIds ? { maskTargetLayerIds } : {}),
+        } : {}),
     };
 }
 

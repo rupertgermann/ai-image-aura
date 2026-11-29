@@ -1,7 +1,9 @@
 import type { ImageProvider, ImageProviderRequest, ImageProviderResponse } from './ImageProvider';
 import { normalizeLoopbackServerUrl } from '../autopilot/localReasoningConfig';
+import { encodeProviderTransformMask } from '../editor/transformMask';
 
 const CLEAR_INIT_IMAGE = ' <sd_cpp_extra_args>{"init_image":null}</sd_cpp_extra_args>';
+const CAPABILITIES_PATH = '/sdcpp/v1/capabilities';
 
 export type LocalServerConnectionResult =
     | { status: 'connected'; modelIds: string[] }
@@ -37,10 +39,12 @@ export async function testLocalServerConnection(
 export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): ImageProvider {
     async function requestImages(request: ImageProviderRequest, edit: boolean): Promise<ImageProviderResponse[]> {
         const serverUrl = request.credential.replace(/\/+$/, '');
+        const redirect = normalizeLoopbackServerUrl(serverUrl) ? 'error' : undefined;
         const images = request.referenceImages ?? [];
         const endpoint = edit || images.length > 0 ? request.model.endpoints.edit : request.model.endpoints.generate;
         const url = `${serverUrl}${endpoint}`;
-        const prompt = endpoint === request.model.endpoints.edit ? `${request.prompt}${CLEAR_INIT_IMAGE}` : request.prompt;
+        const mask = edit ? request.maskImage : null;
+        const prompt = endpoint === request.model.endpoints.edit && !mask ? `${request.prompt}${CLEAR_INIT_IMAGE}` : request.prompt;
         let init: RequestInit;
 
         if (endpoint === request.model.endpoints.edit) {
@@ -51,6 +55,13 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             if (request.size) form.append('size', request.size);
             form.append('output_format', 'png');
             images.slice(0, 10).forEach((image) => form.append('image[]', image));
+            if (mask) {
+                const [source] = images;
+                if (!source) throw new Error('A painted transform mask requires a source image.');
+                const maskPng = await encodeProviderTransformMask({ mask, source, format: 'local-grayscale' });
+                await requireLocalMaskSupport({ serverUrl, model: request.model, fetchImpl, redirect });
+                form.append('mask', maskPng, 'transform-mask.png');
+            }
             init = { method: 'POST', body: form };
         } else {
             init = {
@@ -68,7 +79,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
 
         let response: Response;
         try {
-            response = await fetchImpl(url, normalizeLoopbackServerUrl(serverUrl) ? { ...init, redirect: 'error' } : init);
+            response = await fetchImpl(url, redirect ? { ...init, redirect } : init);
         } catch {
             throw new Error(`Could not reach the local image server at ${serverUrl}.`);
         }
@@ -81,18 +92,23 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
                 : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
                     ? error.message
                     : null;
-            throw new Error(message || `Local image server error: ${response.status}`);
+            const detail = message || `Local image server error: ${response.status}`;
+            throw new Error(mask ? `The local image server rejected the painted mask edit. ${detail}` : detail);
         }
 
         const body: unknown = await response.json().catch(() => null);
         const data = body && typeof body === 'object' && 'data' in body ? body.data : null;
-        return Array.isArray(data)
+        const results = Array.isArray(data)
             ? data.map((item) => ({
                 b64_json: item && typeof item === 'object' && typeof item.b64_json === 'string'
                     ? item.b64_json
                     : undefined,
             }))
             : [];
+        if (mask && !results[0]?.b64_json) {
+            throw new Error('The local image server returned no image for the painted mask edit.');
+        }
+        return results;
     }
 
     return {
@@ -101,4 +117,29 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             return (await requestImages(request, true))[0] ?? {};
         },
     };
+}
+
+async function requireLocalMaskSupport({ serverUrl, model, fetchImpl, redirect }: {
+    serverUrl: string;
+    model: ImageProviderRequest['model'];
+    fetchImpl: typeof fetch;
+    redirect: RequestRedirect | undefined;
+}) {
+    let reachedServer = false;
+    for (const path of [CAPABILITIES_PATH, `/upstream/${encodeURIComponent(model.apiModel)}${CAPABILITIES_PATH}`]) {
+        const response = await fetchImpl(`${serverUrl}${path}`, { redirect }).catch(() => null);
+        if (!response) continue;
+        reachedServer = true;
+        if (!response.ok) continue;
+        const capabilities: unknown = await response.json().catch(() => null);
+        const features = capabilities && typeof capabilities === 'object' && 'features' in capabilities ? capabilities.features : null;
+        if (features && typeof features === 'object'
+            && 'mask_image' in features && features.mask_image === true
+            && 'init_image' in features && features.init_image === true) {
+            return;
+        }
+    }
+
+    if (!reachedServer) throw new Error(`Could not reach the local image server at ${serverUrl}.`);
+    throw new Error(`Painted masks for ${model.label} require the stable-diffusion.cpp server from scripts/qwen-sd-server.sh. Check your local server URL and llama-swap model routing.`);
 }

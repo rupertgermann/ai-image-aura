@@ -80,7 +80,10 @@ export function applyAiTransformResultToDraft(
     makeId: () => string,
     provenanceInput?: AiTransformProvenanceInput,
 ): EditorDraft {
-    const result = insertAiResultLayer(draft.layerStack, targetPlan.targetLayerIds, resultUrl, makeId, targetPlan.targetBounds);
+    const result = insertAiResultLayer(
+        draft.layerStack, targetPlan.targetLayerIds, resultUrl, makeId, targetPlan.targetBounds,
+        provenanceInput?.transformMask ? 'overlay' : 'replace',
+    );
     const resultLayer = result.layerStack.layers.find((layer) => layer.id === result.layerId);
     const resultLayerName = resultLayer?.name ?? null;
 
@@ -152,10 +155,11 @@ function blobToFile(blob: Blob, name: string) {
     return new File([blob], name, { type: blob.type || 'image/png' });
 }
 
-export async function blobToTransformMaskAsset(maskImage: File | Blob): Promise<EditorLineageTransformMaskAsset> {
+export async function blobToTransformMaskAsset(maskImage: Blob, targetLayerIds?: string[]): Promise<EditorLineageTransformMaskAsset> {
     return {
         assetId: null,
         dataUrl: await fileToDataURL(maskImage),
         mimeType: maskImage.type || 'image/png',
+        ...(targetLayerIds ? { targetLayerIds } : {}),
     };
 }

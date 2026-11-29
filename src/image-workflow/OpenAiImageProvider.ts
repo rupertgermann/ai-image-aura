@@ -1,4 +1,4 @@
-import { createOpenAiTransformMask } from '../editor/transformMask';
+import { encodeProviderTransformMask } from '../editor/transformMask';
 import type { ImageQuality } from '../utils/openai';
 import type { ImageProvider, ImageProviderRequest, ImageProviderResponse } from './ImageProvider';
 
@@ -43,7 +43,11 @@ async function requestOpenAiImages(request: ImageProviderRequest): Promise<Image
 
         const sourceImage = request.referenceImages?.[0];
         if (request.maskImage && sourceImage) {
-            formData.append('mask', await createOpenAiTransformMask(request.maskImage, sourceImage), 'transform-mask.png');
+            formData.append('mask', await encodeProviderTransformMask({
+                mask: request.maskImage,
+                source: sourceImage,
+                format: 'openai-alpha',
+            }), 'transform-mask.png');
         }
 
         if (request.size && request.size !== 'auto') formData.append('size', request.size);

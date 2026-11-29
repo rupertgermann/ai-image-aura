@@ -149,6 +149,7 @@ export function insertAiResultLayer(
     assetUrl: string,
     makeId: () => string,
     bounds: LayerBounds,
+    mode: 'replace' | 'overlay',
 ): { layerStack: ArchiveLayerStack; layerId: string } {
     const targetIndexes = targetLayerIds
         .map((id) => layerStack.layers.findIndex((layer) => layer.id === id))
@@ -171,7 +172,7 @@ export function insertAiResultLayer(
         locked: false,
     };
     const layers = layerStack.layers.map((layer) => {
-        if (!targetLayerIds.includes(layer.id) || layer.kind === 'base') {
+        if (mode === 'overlay' || !targetLayerIds.includes(layer.id) || layer.kind === 'base') {
             return layer;
         }
 

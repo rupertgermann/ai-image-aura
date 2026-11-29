@@ -209,6 +209,9 @@ function validateTransformMaskAsset(value: unknown) {
     if (asset.fileName !== undefined) {
         requireString(asset.fileName, 'lineage transformMask fileName');
     }
+    if (asset.targetLayerIds !== undefined && (!Array.isArray(asset.targetLayerIds) || !asset.targetLayerIds.every((id) => typeof id === 'string'))) {
+        throw new Error('Invalid lineage transformMask targetLayerIds');
+    }
     requireString(asset.mimeType, 'lineage transformMask mimeType');
 }
 

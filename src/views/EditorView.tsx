@@ -13,7 +13,7 @@ import { getImageModelUiChoices, imageModelSupportsTransformMask } from '../imag
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { getAiTransformReferenceWarning, renderAiTransformEditInput } from '../editor/aiTransform';
 import { classifyTransformMaskCoverage } from '../editor/transformMask';
-import { planAiTransformTarget } from '../editor/layers';
+import { planAiTransformTarget, type EditorDraft } from '../editor/layers';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 
@@ -28,8 +28,20 @@ interface EditorViewProps {
     onSave: (updatedUrl: string, context: EditorSaveContext) => void;
 }
 
+function getMaskTargetKey(imageId: string | undefined, draft: EditorDraft | null) {
+    if (!draft) return null;
+    const targetPlan = planAiTransformTarget(draft);
+    return JSON.stringify([
+        imageId,
+        targetPlan.mode,
+        targetPlan.targetBounds,
+        draft.layerStack.layers.filter((layer) => targetPlan.targetLayerIds.includes(layer.id))
+            .map(({ id, x, y, width, height, rotation }) => [id, x, y, width, height, rotation]),
+    ]);
+}
+
 const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, replay, getProviderCredential, onSave, onOpenArchive, onOpenSettings }) => {
-    const defaultModel = sanitizeImageModel(image?.model);
+    const defaultModel = replay?.model ?? sanitizeImageModel(image?.model);
     const [aiEditModel, setAiEditModel] = useState<ImageModelSlug>(defaultModel);
     const [adjustmentsOpen, setAdjustmentsOpen] = useLocalStorage('editor_adjustments_open', true);
     const [filtersOpen, setFiltersOpen] = useLocalStorage('editor_filters_open', true);
@@ -72,6 +84,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         removeReferenceAt,
         addLayerFiles,
         selectLayer,
+        selectLayers,
         clearSelection,
         renameLayer,
         setLayerVisible,
@@ -113,14 +126,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const aiReferenceWarning = getAiTransformReferenceWarning(aiEditModel, referenceImages.length, draft);
     useEffect(() => { onBusyChange(aiLoading || saving || importing); }, [aiLoading, saving, importing, onBusyChange]);
 
-    const targetPlan = draft ? planAiTransformTarget(draft) : null;
-    const targetKey = draft && targetPlan ? JSON.stringify([
-        image?.id,
-        targetPlan.mode,
-        targetPlan.targetBounds,
-        draft.layerStack.layers.filter((layer) => targetPlan.targetLayerIds.includes(layer.id))
-            .map(({ id, x, y, width, height, rotation }) => [id, x, y, width, height, rotation]),
-    ]) : null;
+    const targetKey = getMaskTargetKey(image?.id, draft);
     const syncMaskTarget = useEffectEvent(() => {
         if (maskTargetKeyRef.current !== null && maskTargetKeyRef.current !== targetKey) {
             maskTargetKeyRef.current = null;
@@ -140,7 +146,24 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         if (replay.model) setAiEditModel(replay.model);
         if (replay.prompt) setAiPrompt(replay.prompt);
         maskOperationRef.current += 1;
-        maskTargetKeyRef.current = replay.maskImage ? targetKey : null;
+        let replayTargetKey = targetKey;
+        if (draft && replay.maskTargetLayerIds) {
+            const recordedIds = new Set(replay.maskTargetLayerIds);
+            const selectedLayers = draft.layerStack.layers.filter((layer) => layer.visible && recordedIds.has(layer.id));
+            if (selectedLayers.length !== recordedIds.size || (recordedIds.size > 0 && selectedLayers.every((layer) => layer.kind === 'base'))) {
+                maskTargetKeyRef.current = null;
+                setTransformMaskFile(null);
+                setMaskTargetUrl(null);
+                setMaskEditorOpen(false);
+                setMaskLoading(false);
+                setMaskError('The saved mask target is unavailable. Choose a target and paint a new mask.');
+                return;
+            }
+            const selectedLayerIds = selectedLayers.map((layer) => layer.id);
+            selectLayers(selectedLayerIds);
+            replayTargetKey = getMaskTargetKey(image?.id, { ...draft, selectedLayerIds });
+        }
+        maskTargetKeyRef.current = replay.maskImage ? replayTargetKey : null;
         setTransformMaskFile(replay.maskImage ?? null);
         setMaskError(null);
     });
