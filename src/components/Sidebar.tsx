@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { LayoutGrid, PlusSquare, Image as ImageIcon, Settings, Sparkles, HardDrive, ChevronLeft, ChevronRight, Sun, Moon } from 'lucide-react';
+import { LayoutGrid, PlusSquare, Image as ImageIcon, Settings, Sparkles, ChevronLeft, ChevronRight, Sun, Moon, Tag, GitFork, Heart, Coffee } from 'lucide-react';
+import { version } from '../../package.json';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import type { AppView } from '../app/types';
+
+const repositoryUrl = 'https://github.com/rupertgermann/ai-image-aura';
 
 interface SidebarProps {
     currentView: AppView;
@@ -64,12 +67,30 @@ const Sidebar: React.FC<SidebarProps> = ({ currentView, onViewChange }) => {
                 <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
             </button>
 
-            <div className="sidebar-footer">
-                <div className="status-indicator">
-                    <HardDrive size={14} aria-hidden="true" />
-                    <span>Local workspace</span>
-                </div>
-            </div>
+            <nav className="sidebar-footer sidebar-project-links" aria-label="Project links">
+                <a
+                    href={`${repositoryUrl}/releases/tag/v${version}`}
+                    aria-label={`Release v${version}`}
+                    title={`Release notes for v${version}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    <Tag size={14} aria-hidden="true" /> v{version}
+                </a>
+                {!isCollapsed && (
+                    <>
+                        <a href={repositoryUrl} title="Open the AURA repository on GitHub" target="_blank" rel="noopener noreferrer">
+                            <GitFork size={14} aria-hidden="true" /> GitHub
+                        </a>
+                        <a href="https://www.patreon.com/rupertgermann" title="Support AURA on Patreon" target="_blank" rel="noopener noreferrer">
+                            <Heart size={14} aria-hidden="true" /> Patreon
+                        </a>
+                        <a href="https://buymeacoffee.com/rupertgermann" title="Support AURA on Buy Me a Coffee" target="_blank" rel="noopener noreferrer">
+                            <Coffee size={14} aria-hidden="true" /> Buy Me a Coffee
+                        </a>
+                    </>
+                )}
+            </nav>
         </aside>
     );
 };

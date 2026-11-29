@@ -403,7 +403,7 @@ textarea {
 
 .nav-item.active svg { color: var(--color-amber-glow); }
 .sidebar svg { flex-shrink: 0; }
-.nav-item span, .sidebar-logo span, .status-indicator span {
+.nav-item span, .sidebar-logo span {
     max-width: 160px;
     white-space: nowrap;
     overflow: hidden;
@@ -412,8 +412,7 @@ textarea {
 .sidebar.collapsed .nav-item { gap: 0; }
 
 .sidebar.collapsed .nav-item span,
-.sidebar.collapsed .sidebar-logo span,
-.sidebar.collapsed .status-indicator span {
+.sidebar.collapsed .sidebar-logo span {
     max-width: 0;
     opacity: 0;
 }
@@ -424,8 +423,9 @@ textarea {
     border-top: 1px solid #ffffff24;
 }
 
-.status-indicator {
+.sidebar-project-links {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-8);
     padding-inline: 6px;
@@ -433,6 +433,21 @@ textarea {
     font-family: var(--font-suisse-intl-mono);
     font-size: var(--text-caption);
 }
+
+.sidebar-project-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: inherit;
+}
+.sidebar-project-links a:hover { color: var(--color-on-inverse); }
+
+.sidebar.collapsed .sidebar-project-links {
+    justify-content: center;
+    padding-inline: 0;
+}
+
+.sidebar.collapsed .sidebar-project-links a { flex-direction: column; }
 
 .view-header h1 {
     color: var(--color-charcoal);
