@@ -146,7 +146,7 @@ The Generate view supports:
 - [Image model](#supported-models) selection directly in Generate
 - Mode toggle between `Single Shot` and `Autopilot`
 - Free-form text prompts plus example prompt presets
-- Optional goal-to-prompt translation via `Create starting prompt`
+- `Create starting prompt` is optional and shows a spinner while it runs. Generate errors open in a dismissible dialog.
 - [Reasoning model](#supported-models) selection in Autopilot mode
 - GPT Image quality options: `low`, `medium`, `high`, `xhigh`, `max`, `auto` (default: `medium`)
 - GPT Image size options: `auto`, `1024x1024`, `1536x1024`, `1024x1536`
