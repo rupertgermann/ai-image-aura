@@ -6,8 +6,10 @@ import type { LineageStep } from './LineageStore';
 import { readLineageImageModel } from './generateLineageMetadata';
 import { readAutopilotGenerateReplayMetadata } from './autopilotLineageMetadata';
 import {
+    readEditorLineageAiTransformTarget,
     readEditorLineageEditPrompt,
     readEditorLineageImageModel,
+    readEditorLineageLayers,
     readEditorLineageTransformMask,
 } from './editorLineageMetadata';
 import { dataURLtoFile } from '../utils/file';
@@ -18,8 +20,13 @@ type GenerateReplayImageModel = NonNullable<ReturnType<typeof readLineageImageMo
 export interface EditorReplay {
     prompt: string | null;
     model: ImageModelSlug | null;
-    maskImage?: File;
+    mask?: { image: File; target: EditorReplayMaskTarget };
 }
+
+type EditorReplayMaskTarget =
+    | { kind: 'whole-composition' }
+    | { kind: 'selected-layers'; layerIds: [string, ...string[]] }
+    | { kind: 'legacy' };
 
 type GenerateReplayMetadata = ReturnType<typeof readAutopilotGenerateReplayMetadata>;
 
@@ -38,12 +45,22 @@ export function buildEditorReplay(step: LineageStep): EditorReplay | null {
 
     const transformMask = readEditorLineageTransformMask(step.metadata);
     const dataUrl = transformMask?.dataUrl;
+    const targetMode = readEditorLineageAiTransformTarget(step.metadata).mode;
+    const resultId = readEditorLineageLayers(step.metadata).aiResultLayer?.id;
+    const [firstLayerId, ...otherLayerIds] = [
+        ...(transformMask?.targetLayerIds ?? []),
+        ...(resultId ? [resultId] : []),
+    ];
+    const target: EditorReplayMaskTarget = targetMode === 'whole-composition' ? { kind: 'whole-composition' }
+        : targetMode === 'selected-layers' && firstLayerId
+            ? { kind: 'selected-layers', layerIds: [firstLayerId, ...otherLayerIds] }
+            : { kind: 'legacy' };
 
     const model = readEditorLineageImageModel(step.metadata)?.slug;
     return {
         prompt: readEditorLineageEditPrompt(step.metadata),
         model: model ? sanitizeImageModel(model) : null,
-        ...(dataUrl ? { maskImage: dataURLtoFile(dataUrl, 'transform-mask.png') } : {}),
+        ...(dataUrl ? { mask: { image: dataURLtoFile(dataUrl, 'transform-mask.png'), target } } : {}),
     };
 }
 

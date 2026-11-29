@@ -39,6 +39,7 @@ export interface EditorLineageTransformMaskAsset {
     dataUrl?: string;
     fileName?: string;
     mimeType: string;
+    targetLayerIds?: string[];
 }
 
 export interface EditorLineageAiEdit {
@@ -283,6 +284,7 @@ function buildEditorTransformMaskAsset(
         ...(transformMask.dataUrl ? { dataUrl: transformMask.dataUrl } : {}),
         ...(transformMask.fileName ? { fileName: transformMask.fileName } : {}),
         mimeType: transformMask.mimeType || 'image/png',
+        ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
     };
 }
 
@@ -296,6 +298,9 @@ function readTransformMaskAsset(value: unknown): EditorLineageTransformMaskAsset
     const fileName = typeof asset.fileName === 'string' ? asset.fileName : undefined;
     const mimeType = typeof asset.mimeType === 'string' ? asset.mimeType : 'image/png';
     const assetId = typeof asset.assetId === 'string' ? asset.assetId : null;
+    const targetLayerIds = Array.isArray(asset.targetLayerIds) && asset.targetLayerIds.every((id) => typeof id === 'string')
+        ? asset.targetLayerIds
+        : undefined;
 
     if (!dataUrl && !fileName) {
         return null;
@@ -306,6 +311,7 @@ function readTransformMaskAsset(value: unknown): EditorLineageTransformMaskAsset
         ...(dataUrl ? { dataUrl } : {}),
         ...(fileName ? { fileName } : {}),
         mimeType,
+        ...(targetLayerIds ? { targetLayerIds } : {}),
     };
 }
 

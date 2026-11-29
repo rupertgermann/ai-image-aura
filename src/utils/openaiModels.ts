@@ -96,7 +96,7 @@ export const IMAGE_MODEL_REGISTRY = {
             edit: '/v1/images/edits',
         },
         capabilities: {
-            transformMask: false,
+            transformMask: true,
             partialImageStreaming: false,
         },
     },
@@ -110,7 +110,7 @@ export const IMAGE_MODEL_REGISTRY = {
             edit: '/v1/images/edits',
         },
         capabilities: {
-            transformMask: false,
+            transformMask: true,
             partialImageStreaming: false,
         },
     },

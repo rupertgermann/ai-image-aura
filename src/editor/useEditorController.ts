@@ -4,6 +4,7 @@ import { imageWorkflow, type ImageWorkflow } from '../image-workflow/ImageWorkfl
 import type { ImageModelSlug } from '../utils/openaiModels';
 import { useEditorSession } from './useEditorSession';
 import { renderLayerStackToDataUrl } from './renderLayerStack';
+import { maskTransformResult } from './transformMask';
 import {
     applyAiTransformResultToDraft,
     blobToTransformMaskAsset,
@@ -100,6 +101,7 @@ export function useEditorController({
 
             commitDraft(nextDraft);
             setAiPrompt('');
+            return true;
         } catch (err: unknown) {
             setAiError(err instanceof Error ? err.message : 'AI Edit failed');
         } finally {
@@ -172,6 +174,9 @@ export async function runEditorAiTransform({
     editImage = imageWorkflow.edit,
     render,
 }: RunEditorAiTransformOptions) {
+    if (maskImage && adjustments.filter.includes('blur(')) {
+        throw new Error('Switch the Soft filter to Normal before applying a painted mask. Blur changes pixels outside the mask.');
+    }
     const trimmedPrompt = prompt.trim();
     const editInput = await renderAiTransformEditInput({
         draft,
@@ -193,14 +198,18 @@ export async function runEditorAiTransform({
         maskImage,
         quality: 'medium',
     });
+    const { targetPlan, sourceImage } = editInput;
+    const resultUrl = maskImage
+        ? await maskTransformResult({ mask: maskImage, source: sourceImage, resultUrl: editResult.imageUrl })
+        : editResult.imageUrl;
     const transformMask = maskImage
-        ? await blobToTransformMaskAsset(maskImage)
+        ? await blobToTransformMaskAsset(maskImage, targetPlan.mode === 'selected-layers' ? targetPlan.targetLayerIds : undefined)
         : null;
 
     return applyAiTransformResultToDraft(
         draft,
-        editInput.targetPlan,
-        editResult.imageUrl,
+        targetPlan,
+        resultUrl,
         makeId,
         {
             prompt: trimmedPrompt,

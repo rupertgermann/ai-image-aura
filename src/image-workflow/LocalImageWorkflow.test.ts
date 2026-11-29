@@ -85,7 +85,7 @@ describe('local image workflow', () => {
         await expect(workflow.generate(generateInput())).rejects.toThrow('No image data returned from image provider');
     });
 
-    it('edits the target first, then context and references, without sending the mask', async () => {
+    it('edits the target first, then context and references, when no mask is painted', async () => {
         const fetchImpl = vi.fn<typeof fetch>(async () => imageResponse(['edited']));
         const workflow = createImageWorkflow({ local: createLocalImageProvider(fetchImpl) });
         const references = Array.from({ length: 11 }, (_, index) =>
@@ -99,7 +99,6 @@ describe('local image workflow', () => {
             sourceDimensions: { width: 2048, height: 2048 },
             compositionContextImage: new File(['context'], 'context.png', { type: 'image/png' }),
             referenceImages: references,
-            maskImage: new File(['mask'], 'mask.png', { type: 'image/png' }),
         });
 
         expect(fetchImpl.mock.calls[0]?.[0]).toBe(`${SERVER_URL}/v1/images/edits`);

@@ -93,6 +93,12 @@ The [Qwen Image 2.1 guide](https://github.com/leejet/stable-diffusion.cpp/blob/m
 
 If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap/blob/main/docs/configuration.md), enter the llama-swap URL instead and name the model `qwen-image-2.1` in its config, or add that exact alias. AURA sends `qwen-image-2.1` as the model ID for Qwen image requests.
 
+### Local painted masks
+
+In the Editor, choose **Qwen Image 2.1** or **FLUX.2 klein 4B**, open **Mask**, and paint the area you want to edit.
+
+Use the `sd-server` revision pinned by `scripts/qwen-sd-server.sh` (`88411ef`), with the Qwen Image 2.1 Turbo or FLUX.2 klein 4B model setup from that script. The server must report `init_image` and `mask_image` in `/sdcpp/v1/capabilities` and accept a multipart `mask` at `/v1/images/edits`. For both models on one URL, use the script's `serve` command with llama-swap v256. It routes model IDs `qwen-image-2.1` and `flux-2-klein-4b` and forwards the capabilities check through `/upstream/<model>/sdcpp/v1/capabilities`.
+
 ### Local Autopilot
 
 1. Save your loopback image server URL in **Settings → Local server (stable-diffusion.cpp)**. For FLUX.2 klein 4B, run `scripts/qwen-sd-server.sh setup klein`, then `SD_PORT=1257 scripts/qwen-sd-server.sh start klein`. Use `http://127.0.0.1:1257` in Settings.
@@ -228,7 +234,8 @@ The Editor view supports:
 - AI transforms targeted to selected visible non-base layers, or to the whole visible composition when no editable layer is selected
 - AI transform requests separate the editable source image, composition context, and optional user reference images before provider mapping
 - Transform-mask painting with brush and eraser tools and an adjustable brush size for models that support masked edits
-- `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total); their mask controls are hidden
+- AURA clips OpenAI and local masked results to the painted area, preserving the pixels outside it. Transparent pixels on the result layer reveal the original layers. Switch the **Soft** filter to **Normal** before applying a painted mask. The saved image's lineage **Load in Editor** action restores the prompt, model, and mask.
+- `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total). Both accept painted masks on a [supported local server](#local-painted-masks).
 - AI result layers inserted non-destructively above the targeted layer selection
 - Optional visual context reference images for edit guidance through file picker, drag-and-drop, or clipboard paste
 - Unsaved editor drafts persisted per archive image

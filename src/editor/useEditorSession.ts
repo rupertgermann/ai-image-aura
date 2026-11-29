@@ -262,15 +262,15 @@ export function useEditorSession(image: ArchiveImage | null) {
         commitDraft({ ...draft, references: draft.references.filter((_, currentIndex) => currentIndex !== index) });
     }, [commitDraft, draft]);
 
-    const clearSelection = useCallback(() => {
+    const selectLayers = useCallback((selectedLayerIds: string[]) => {
         if (!draft) {
             return;
         }
 
         commitDraft({
             ...draft,
-            selectedLayerIds: [],
-            primarySelectedLayerId: null,
+            selectedLayerIds,
+            primarySelectedLayerId: selectedLayerIds.at(-1) ?? null,
         }, false);
     }, [commitDraft, draft]);
 
@@ -308,7 +308,8 @@ export function useEditorSession(image: ArchiveImage | null) {
         removeReferenceAt,
         addLayerFiles,
         selectLayer,
-        clearSelection,
+        selectLayers,
+        clearSelection: () => selectLayers([]),
         renameLayer: (layerId: string, name: string) => draft && mutateLayerStack(updateLayer(draft.layerStack, layerId, { name })),
         setLayerVisible: (layerId: string, visible: boolean) => draft && mutateLayerStack(updateLayer(draft.layerStack, layerId, { visible })),
         setLayerOpacity: (layerId: string, opacity: number) => draft && mutateLayerStack(updateLayer(draft.layerStack, layerId, { opacity })),

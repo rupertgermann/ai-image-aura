@@ -235,6 +235,7 @@ async function addLineageAssetsToZip(zip: JSZip, steps: LineageStep[]): Promise<
             assetId: transformMask.assetId,
             fileName,
             mimeType: transformMask.mimeType,
+            ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
         });
 
         return nextStep;
@@ -259,6 +260,7 @@ async function hydrateLineageAssetsFromZip(zip: JSZip, step: LineageStep, missin
         assetId: transformMask.assetId,
         dataUrl: bytesToDataUrl(await file.async('uint8array'), transformMask.mimeType),
         mimeType: transformMask.mimeType,
+        ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
     });
 
     return nextStep;

@@ -124,8 +124,8 @@ describe('replayLineageStep', () => {
             prompt: 'replace only the painted area',
             model: OPENAI_IMAGE_MODEL,
         }));
-        expect(replay?.maskImage).toBeInstanceOf(File);
-        await expect(replay?.maskImage?.text()).resolves.toBe('mask');
+        expect(replay?.mask?.image).toBeInstanceOf(File);
+        await expect(replay?.mask?.image.text()).resolves.toBe('mask');
     });
 
     it('hydrates a generate draft from an autopilot step without an archive image fallback', () => {

@@ -7,6 +7,11 @@ import type { EditorAdjustments, EditorDraft } from './layers';
 import { pushHistory, redoHistory, undoHistory, updateLayer } from './layers';
 import { buildEditorSaveContext, runEditorAiTransform } from './useEditorController';
 
+vi.mock(import('./transformMask'), async (importOriginal) => ({
+    ...await importOriginal(),
+    maskTransformResult: async () => 'data:image/png;base64,clipped-result',
+}));
+
 const adjustments: EditorAdjustments = {
     brightness: 100,
     contrast: 100,
@@ -61,10 +66,11 @@ describe('Editor controller AI transform flow', () => {
         }));
         expect(result.layerStack.layers.map((layer) => [layer.id, layer.visible])).toEqual([
             ['base', true],
-            ['layer-1', false],
+            ['layer-1', true],
             ['ai-layer', true],
             ['layer-2', true],
         ]);
+        expect(result.layerStack.layers.find((layer) => layer.id === 'ai-layer')?.assetUrl).toBe('data:image/png;base64,clipped-result');
 
         const context = buildEditorSaveContext({
             isCopy: false,
@@ -79,6 +85,7 @@ describe('Editor controller AI transform flow', () => {
                 assetId: null,
                 dataUrl: 'data:image/png;base64,bWFzaw==',
                 mimeType: 'image/png',
+                targetLayerIds: ['layer-1'],
             },
             targetMode: 'selected-layers',
             targetLayerCount: 1,
@@ -89,7 +96,7 @@ describe('Editor controller AI transform flow', () => {
         }));
         expect(context.layerStack?.layers.map((layer) => [layer.id, layer.visible])).toEqual([
             ['base', true],
-            ['layer-1', false],
+            ['layer-1', true],
             ['ai-layer', true],
             ['layer-2', true],
         ]);
