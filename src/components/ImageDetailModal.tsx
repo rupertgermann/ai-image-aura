@@ -116,7 +116,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
 
     return (
         <Modal label="Image details" onClose={onClose}>
-            <div className="modal-content" onKeyDown={(event) => {
+            <div className="modal-content image-detail-dialog" onKeyDown={(event) => {
                 if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select')) return;
                 if (event.key === 'ArrowRight') onNext();
                 if (event.key === 'ArrowLeft') onPrevious();
