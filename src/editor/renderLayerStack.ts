@@ -1,5 +1,5 @@
 import type { ArchiveLayer, ArchiveLayerStack } from '../db/types';
-import type { EditorAdjustments, LayerBounds } from './layers';
+import { hasAdjustments, type EditorAdjustments, type LayerBounds } from './layers';
 
 export async function renderLayerStackToDataUrl(
     layerStack: ArchiveLayerStack,
@@ -32,20 +32,13 @@ export async function renderLayerStackToDataUrl(
         context.globalCompositeOperation = toCompositeOperation(layer.blendMode);
         context.translate(layer.x + layer.width / 2, layer.y + layer.height / 2);
         context.rotate((layer.rotation * Math.PI) / 180);
-        context.drawImage(image, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+        context.translate(-layer.width / 2, -layer.height / 2);
+        drawAdjustedLayerImage(context, image, layer);
         context.restore();
     }
 
-    const output = document.createElement('canvas');
-    output.width = canvas.width;
-    output.height = canvas.height;
-    const outputContext = output.getContext('2d');
-    if (!outputContext) {
-        throw new Error('Canvas unavailable');
-    }
-    outputContext.filter = buildCanvasFilter(adjustments);
-    outputContext.drawImage(canvas, 0, 0);
-    return output.toDataURL('image/png');
+    applyCompositionAdjustments(context, adjustments);
+    return canvas.toDataURL('image/png');
 }
 
 export async function renderLayerStackToBlob(
@@ -66,8 +59,38 @@ export function toCompositeOperation(blendMode: ArchiveLayer['blendMode'] | unde
     return blendMode;
 }
 
-export function buildCanvasFilter(adjustments: EditorAdjustments) {
-    return `brightness(${adjustments.brightness}%) contrast(${adjustments.contrast}%) saturate(${adjustments.saturation}%) ${adjustments.filter !== 'none' ? adjustments.filter : ''}`;
+export function drawAdjustedLayerImage(
+    context: CanvasRenderingContext2D,
+    image: HTMLImageElement,
+    { width, height, adjustments }: Pick<ArchiveLayer, 'width' | 'height' | 'adjustments'>,
+) {
+    context.filter = buildCanvasFilter(adjustments);
+    if (adjustments?.filter === 'blur(5px)') {
+        // The layer and its AI transform crop share the same bounds, including when blurred.
+        const bounds = new Path2D();
+        bounds.rect(0, 0, width, height);
+        context.clip(bounds);
+    }
+    context.drawImage(image, 0, 0, width, height);
+}
+
+export function applyCompositionAdjustments(context: CanvasRenderingContext2D, adjustments: EditorAdjustments) {
+    if (!hasAdjustments(adjustments)) return;
+
+    context.save();
+    context.resetTransform();
+    // Replace the composited pixels so a filtered transparent pixel keeps its alpha.
+    context.globalCompositeOperation = 'copy';
+    context.filter = buildCanvasFilter(adjustments);
+    context.drawImage(context.canvas, 0, 0);
+    context.restore();
+}
+
+export function buildCanvasFilter(adjustments: EditorAdjustments | undefined, pixelScale = 1) {
+    if (!adjustments || !hasAdjustments(adjustments)) return 'none';
+    const { brightness, contrast, saturation, filter } = adjustments;
+    const preset = filter === 'blur(5px)' ? ` blur(${5 * pixelScale}px)` : filter === 'none' ? '' : ` ${filter}`;
+    return `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)${preset}`;
 }
 
 function loadImage(source: string): Promise<HTMLImageElement> {

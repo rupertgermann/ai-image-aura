@@ -1444,8 +1444,10 @@ textarea.aura-input {
 }
 
 .editor-stage {
-    background: var(--color-snow);
-
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    background: #f4f1ec;
 }
 
 .upload-layer {
@@ -1634,7 +1636,7 @@ textarea.aura-input {
     font-size: var(--text-caption);
 }
 
-.filter-btn:hover,
+.filter-btn:not(:disabled):hover,
 .filter-btn.active {
     border-color: var(--color-accent-text);
     background: var(--color-amber-glow);

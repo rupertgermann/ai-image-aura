@@ -100,16 +100,17 @@ export interface ArchiveLayer {
     blendMode: ArchiveLayerBlendMode;
     visible: boolean;
     locked: boolean;
+    adjustments?: ImageAdjustments;
 }
 
 export interface ArchiveLayerStack {
     canvasWidth: number;
     canvasHeight: number;
     layers: ArchiveLayer[];
-    adjustments?: CompositionAdjustments;
+    adjustments?: ImageAdjustments;
 }
 
-export interface CompositionAdjustments {
+export interface ImageAdjustments {
     brightness: number;
     contrast: number;
     saturation: number;

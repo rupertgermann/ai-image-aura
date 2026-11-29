@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { ArchiveImage } from '../db/types';
 import { imageWorkflow, type ImageWorkflow } from '../image-workflow/ImageWorkflow';
 import type { ImageModelSlug } from '../utils/openaiModels';
-import { useEditorSession } from './useEditorSession';
+import { useEditorSession, type EffectTarget } from './useEditorSession';
 import { renderLayerStackToDataUrl } from './renderLayerStack';
 import { maskTransformResult } from './transformMask';
 import {
@@ -23,6 +23,7 @@ interface UseEditorControllerOptions {
     image: ArchiveImage | null;
     imageCredential: string | null;
     model: ImageModelSlug;
+    effectTarget: EffectTarget;
     maskImage?: File | Blob | null;
     onSave: (updatedUrl: string, context: EditorSaveContext) => void | Promise<void>;
 }
@@ -31,10 +32,11 @@ export function useEditorController({
     image,
     imageCredential,
     model,
+    effectTarget,
     maskImage,
     onSave,
 }: UseEditorControllerOptions) {
-    const { commitDraft, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image);
+    const { commitDraft, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image, effectTarget);
     const { draft, draftLoading, adjustments, referenceImages, hasPendingImports } = session;
     const isCanvasReady = !!draft && !draftLoading;
     const operationInProgress = useRef(false);
@@ -175,7 +177,7 @@ export async function runEditorAiTransform({
     render,
 }: RunEditorAiTransformOptions) {
     if (maskImage && adjustments.filter.includes('blur(')) {
-        throw new Error('Switch the Soft filter to Normal before applying a painted mask. Blur changes pixels outside the mask.');
+        throw new Error('Switch the composition from Soft to Normal before applying a painted mask. Composition blur changes pixels outside the mask.');
     }
     const trimmedPrompt = prompt.trim();
     const editInput = await renderAiTransformEditInput({

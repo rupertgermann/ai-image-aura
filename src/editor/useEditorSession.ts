@@ -6,9 +6,11 @@ import { fileToDataURL } from '../utils/file';
 import {
     addUploadedLayer,
     createEditorDraft,
+    DEFAULT_ADJUSTMENTS,
     deleteLayers,
     duplicateLayers,
     getEditableLayerIds,
+    hasAdjustments,
     moveLayer,
     nudgeLayers,
     pushHistory,
@@ -17,16 +19,14 @@ import {
     redoHistory,
     undoHistory,
     updateLayer,
+    type EditorAdjustments,
     type EditorDraft,
     type LayerHistoryState,
 } from './layers';
 
-const DEFAULT_BRIGHTNESS = 100;
-const DEFAULT_CONTRAST = 100;
-const DEFAULT_SATURATION = 100;
-const DEFAULT_FILTER = 'none';
+export type EffectTarget = 'composition' | 'layer';
 
-export function useEditorSession(image: ArchiveImage | null) {
+export function useEditorSession(image: ArchiveImage | null, effectTarget: EffectTarget) {
     const adjustmentGesture = useRef<'idle' | 'start' | 'active'>('idle');
     const sessionKey = image?.id ?? 'default';
     const savedDraft = useMemo(() => image ? createEditorDraft(image) : null, [image]);
@@ -72,6 +72,12 @@ export function useEditorSession(image: ArchiveImage | null) {
     const stackChanged = useMemo(() => JSON.stringify(draft?.layerStack) !== JSON.stringify(savedDraft?.layerStack), [draft?.layerStack, savedDraft?.layerStack]);
     const referencesChanged = useMemo(() => JSON.stringify(draft?.references) !== JSON.stringify(savedDraft?.references), [draft?.references, savedDraft?.references]);
     const isDirty = !draftLoading && !!draft && !!savedDraft && (stackChanged || referencesChanged || JSON.stringify(draft.adjustments) !== JSON.stringify(savedDraft.adjustments));
+    const effectLayer = draft?.selectedLayerIds.length === 1
+        ? draft.layerStack.layers.find((layer) => layer.id === draft.primarySelectedLayerId)
+        : undefined;
+    const canEditEffects = effectTarget === 'composition' || (!!effectLayer && (effectLayer.kind === 'base' || !effectLayer.locked));
+    const adjustments = draft?.adjustments ?? DEFAULT_ADJUSTMENTS;
+    const targetAdjustments = effectTarget === 'composition' ? adjustments : effectLayer?.adjustments ?? DEFAULT_ADJUSTMENTS;
 
     const commitDraft = useCallback((nextDraft: EditorDraft, recordHistory = true) => {
         if (draftLoading) return;
@@ -86,24 +92,26 @@ export function useEditorSession(image: ArchiveImage | null) {
         if (adjustmentGesture.current !== 'active') persistDraft(nextDraft);
     }, [draftLoading, persistDraft]);
 
-    const updateAdjustments = useCallback((patch: Partial<EditorDraft['adjustments']>) => {
-        if (!draft) {
+    const updateAdjustments = (patch: Partial<EditorAdjustments>) => {
+        if (!draft || !canEditEffects) {
             return;
         }
+
+        const next = { ...targetAdjustments, ...patch };
+        if (next.brightness === targetAdjustments.brightness && next.contrast === targetAdjustments.contrast
+            && next.saturation === targetAdjustments.saturation && next.filter === targetAdjustments.filter) return;
 
         // One undo step per slider drag; keyboard changes remain individual steps.
         const recordHistory = adjustmentGesture.current !== 'active';
         if (adjustmentGesture.current !== 'idle') adjustmentGesture.current = 'active';
-        commitDraft({ ...draft, adjustments: { ...draft.adjustments, ...patch } }, recordHistory);
-    }, [commitDraft, draft]);
-
-    const resetAdjustments = () => {
-        updateAdjustments({
-            brightness: DEFAULT_BRIGHTNESS,
-            contrast: DEFAULT_CONTRAST,
-            saturation: DEFAULT_SATURATION,
-            filter: DEFAULT_FILTER,
-        });
+        if (effectTarget === 'composition') {
+            commitDraft({ ...draft, adjustments: next }, recordHistory);
+        } else {
+            const layers = draft.layerStack.layers.map((layer) => layer.id === effectLayer?.id
+                ? { ...layer, adjustments: hasAdjustments(next) ? next : undefined }
+                : layer);
+            commitDraft({ ...draft, layerStack: { ...draft.layerStack, layers } }, recordHistory);
+        }
     };
 
     const addLayerFiles = useCallback(async (files: File[]) => {
@@ -288,20 +296,14 @@ export function useEditorSession(image: ArchiveImage | null) {
         layerStack: draft?.layerStack ?? null,
         selectedLayerIds: draft?.selectedLayerIds ?? [],
         primarySelectedLayerId: draft?.primarySelectedLayerId ?? null,
-        brightness: draft?.adjustments.brightness ?? DEFAULT_BRIGHTNESS,
+        effectLayer,
+        canEditEffects,
+        targetAdjustments,
         setBrightness: (value: number) => updateAdjustments({ brightness: value }),
-        contrast: draft?.adjustments.contrast ?? DEFAULT_CONTRAST,
         setContrast: (value: number) => updateAdjustments({ contrast: value }),
-        saturation: draft?.adjustments.saturation ?? DEFAULT_SATURATION,
         setSaturation: (value: number) => updateAdjustments({ saturation: value }),
-        filter: draft?.adjustments.filter ?? DEFAULT_FILTER,
         setFilter: (value: string) => updateAdjustments({ filter: value }),
-        adjustments: draft?.adjustments ?? {
-            brightness: DEFAULT_BRIGHTNESS,
-            contrast: DEFAULT_CONTRAST,
-            saturation: DEFAULT_SATURATION,
-            filter: DEFAULT_FILTER,
-        },
+        adjustments,
         referenceImages: referenceCollection.files,
         referencePreviews: referenceCollection.previews,
         addReferenceFiles,
@@ -354,7 +356,7 @@ export function useEditorSession(image: ArchiveImage | null) {
         canRedo: !!history?.future.length,
         isDirty,
         revertDraft,
-        resetAdjustments,
+        resetAdjustments: () => updateAdjustments(DEFAULT_ADJUSTMENTS),
     };
 }
 

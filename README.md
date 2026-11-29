@@ -226,15 +226,15 @@ The Editor view supports:
 - Drag reordering of non-base layers and locking to protect a layer from transform edits
 - Direct move, scale, and rotation handles for the primary selected non-base layer
 - Keyboard nudging of selected layers by `1` pixel, or `10` pixels with `Shift`
-- Brightness, contrast, and saturation controls applied live to the full composition
-- Quick filters: `Normal`, `B&W`, `Sepia`, and `Soft`, applied live to the canvas
+- Brightness, contrast, saturation, and quick filters (`Normal`, `B&W`, `Sepia`, and `Soft`) for the composition or one selected layer
+- A shared **Effect target** menu for Adjustments, Filters, and Reset adjustments. Unlock an uploaded layer or an AI result layer before changing its effects.
 - Collapsible Adjustments and Filters sections
 - AI transformation prompts with selectable image models
 - AI transform model selection that can inherit the source image model while still allowing an explicit override
 - AI transforms targeted to selected visible non-base layers, or to the whole visible composition when no editable layer is selected
 - AI transform requests separate the editable source image, composition context, and optional user reference images before provider mapping
 - Transform-mask painting with brush and eraser tools and an adjustable brush size for models that support masked edits
-- AURA clips OpenAI and local masked results to the painted area, preserving the pixels outside it. Transparent pixels on the result layer reveal the original layers. Switch the **Soft** filter to **Normal** before applying a painted mask. The saved image's lineage **Load in Editor** action restores the prompt, model, and mask.
+- AURA clips OpenAI and local masked results to the painted area, preserving the pixels outside it. Transparent pixels on the result layer reveal the original layers. Switch the composition's **Soft** filter to **Normal** before applying a painted mask. The saved image's lineage **Load in Editor** action restores the prompt, model, and mask.
 - `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total). Both accept painted masks on a [supported local server](#local-painted-masks).
 - AI result layers inserted non-destructively above the targeted layer selection
 - Optional visual context reference images for edit guidance through file picker, drag-and-drop, or clipboard paste
@@ -244,7 +244,7 @@ The Editor view supports:
 - Save as copy
 - Reset adjustments and undoable Revert to saved image controls
 
-Editor saves are recorded in lineage as overwrite, save-as-copy, manual-edit, or AI-edit steps depending on the action taken. Transform masks used for AI edits are stored with the lineage step and replayed back into the editor when an edit branch is reopened. Layered images keep durable layer stack metadata, composition adjustments, and per-layer image assets alongside the flattened archive preview. Single-layer saves bake adjustments into the image. The editor restores the last opened image after a reload.
+Editor saves are recorded in lineage as overwrite, save-as-copy, manual-edit, or AI-edit steps depending on the action taken. Transform masks used for AI edits are stored with the lineage step and replayed back into the editor when an edit branch is reopened. Layered images keep their assets, layer effects, and composition effects alongside the flattened archive preview. A base layer with its own effects remains editable after saving. For a base-only image with composition effects alone, saving bakes those effects into the image. The editor restores the last opened image after a reload.
 
 Editor lineage metadata records the target plan, source image, composition context, reference images, output layer, transform mask, layer stack summary, and save mode needed to summarize or replay an edit branch.
 
