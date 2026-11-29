@@ -756,7 +756,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             <img src={currentResult} alt="Generated result" className="result-image" />
                             {isAutopilotMode && latestAutopilotIteration && (
                                 <div className="autopilot-result-banner glass-panel">
-                                    <strong>Autopilot candidate: iteration {latestAutopilotIteration.iterationNumber}</strong>
+                                    <strong>Autopilot candidate: iteration {latestAutopilotIteration.iterationNumber}</strong>{' '}
                                     <span>Autopilot is evaluating and refining this run.</span>
                                 </div>
                             )}
