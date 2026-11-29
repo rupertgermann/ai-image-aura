@@ -64,6 +64,12 @@ for (const rejectFirst of [false, true]) {
             await expect(input).toBeDisabled();
         }
         await expect(page.getByText('Creating a starting prompt. Prompt and goal editing will resume when it finishes.', { exact: true })).toBeVisible();
+        if (!rejectFirst) {
+            const creating = page.getByRole('button', { name: /^Creating prompt/ });
+            await expect(creating).toBeInViewport();
+            await expect(creating).toBeDisabled();
+            await expect(creating.locator('svg')).toBeVisible();
+        }
         await expect(promptInput).toHaveValue('Original handwritten prompt');
         await expect(goalInput).toHaveValue(goal);
         expect(imageRequests).toBe(0);
@@ -71,7 +77,12 @@ for (const rejectFirst of [false, true]) {
         releaseTranslation();
 
         if (rejectFirst) {
-            await expect(page.getByText('Synthetic translation quota exceeded', { exact: true })).toBeVisible();
+            const errorDialog = page.getByRole('dialog', { name: 'Generate error', exact: true });
+            await expect(errorDialog.getByRole('alert')).toHaveText('Synthetic translation quota exceeded');
+            await expect(errorDialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+            await page.screenshot({ path: testInfo.outputPath('translation-error.png'), animations: 'disabled' });
+            await page.keyboard.press('Escape');
+            await expect(errorDialog).toHaveCount(0);
             await expect(promptInput).toBeEnabled();
             await expect(goalInput).toBeEnabled();
             await expect(examples).toBeEnabled();

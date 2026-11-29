@@ -230,7 +230,7 @@ for (const failure of ['unavailable', 'text-only', 'invalid-evaluation', 'token-
         await page.getByLabel('Starting prompt', { exact: true }).fill(startingPrompt);
         await runAutopilot(page);
 
-        const error = page.getByRole('alert');
+        const error = page.getByRole('dialog', { name: 'Generate error' }).getByRole('alert');
         if (failure === 'unavailable') {
             await expect(error).toContainText(/could not reach|unreachable/i);
             await expect(error).toContainText(reasoningOrigin);

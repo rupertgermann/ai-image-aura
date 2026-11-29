@@ -78,6 +78,7 @@ test('the Autopilot summary follows its result when runs fail or replace it', as
     await replace.click();
     await confirm.click();
     await expect(page.getByRole('alert')).toContainText('Synthetic image quota exceeded');
+    await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
     await expect(result).toBeVisible();
     await expect.soft(summary).toBeVisible({ timeout: 1500 });
     await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
@@ -152,6 +153,7 @@ for (const failedIteration of [1, 2]) {
         await page.getByRole('button', { name: 'Run Autopilot', exact: true }).click();
         await page.getByRole('button', { name: 'Confirm Run', exact: true }).click();
         await expect(page.getByRole('alert')).toBeVisible();
+        await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
         await expect(page.getByText('Latest Autopilot Result', { exact: true })).toBeVisible();
         const expectedWidth = failedIteration === 1 ? 128 : 64;
         const expectedPrompt = failedIteration === 1 ? prompt : refinedPrompt;
@@ -205,6 +207,7 @@ for (const batchSize of [1, 2]) {
         await page.getByRole('button', { name: 'Continue', exact: true }).click();
         await page.getByRole('button', { name: 'Confirm Run', exact: true }).click();
         await expect(page.getByRole('alert')).toContainText('Synthetic image quota exceeded');
+        await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
         await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(batchSize);
         await page.getByRole('button', { name: 'Use as reference', exact: true }).first().click();
         await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(1);
@@ -268,6 +271,7 @@ for (const failedIteration of [1, 2]) {
         await page.getByRole('button', { name: 'Run Autopilot', exact: true }).click();
         await page.getByRole('button', { name: 'Confirm Run', exact: true }).click();
         await expect(page.getByRole('alert')).toContainText('Synthetic lineage storage failure');
+        await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
         const expectedWidth = failedIteration === 1 ? 128 : 64;
         const expectedPrompt = failedIteration === 1 ? prompt : refinedPrompt;
         await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toHaveJSProperty('naturalWidth', expectedWidth);

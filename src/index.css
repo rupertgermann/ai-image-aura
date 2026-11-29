@@ -659,6 +659,11 @@ textarea.aura-input {
     line-height: var(--leading-caption);
 }
 
+.autopilot-inline-btn[aria-busy="true"] {
+    cursor: progress;
+    opacity: 1;
+}
+
 .autopilot-metric,
 .autopilot-disclosure strong,
 .autopilot-live-header strong {
@@ -2074,6 +2079,12 @@ textarea.aura-input {
 
 .confirm-body p {
     margin: var(--spacing-16) 0 var(--spacing-24);
+}
+
+.generate-error-dialog p {
+    max-height: 50dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
 }
 
 .confirm-actions {

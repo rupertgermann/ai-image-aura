@@ -480,6 +480,7 @@ export function useGenerateController({
     }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, referenceImages, session, updateDraft, workflow]);
 
     const translateGoal = useCallback(async (goal: string) => {
+        setError(null);
         setTranslatingGoal(true);
         try {
             const translation = await translateAutopilotGoal({ goal, reasoningModel, localReasoning, getProviderCredential });
@@ -491,7 +492,7 @@ export function useGenerateController({
             } : null);
         } catch (translationError) {
             setGoalTranslationCostContext(null);
-            throw translationError;
+            setError(translationError instanceof Error ? translationError.message : 'Could not create a starting prompt.');
         } finally {
             setTranslatingGoal(false);
         }
@@ -560,9 +561,8 @@ export function useGenerateController({
                         bestIterationNumber: runningBest.iterationNumber,
                     }));
                 },
-                onError: (error, iterationNumber) => {
+                onError: (_error, iterationNumber) => {
                     lastErrorIteration = iterationNumber;
-                    setError(error.message);
                 },
             });
 
@@ -690,6 +690,7 @@ export function useGenerateController({
         loading,
         saving,
         error,
+        dismissError: () => setError(null),
         autopilotPreview,
         autopilotSummary: autopilotPreview ? null : displayedBatch?.autopilotSummary ?? null,
         translatingGoal,
