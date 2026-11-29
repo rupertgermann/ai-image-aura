@@ -1,5 +1,5 @@
 import type { ApiCostLedger, ArchiveImage, ArchiveLayerStack } from '../db/types';
-import type { EditorAdjustments } from '../editor/layers';
+import { hasDurableLayerStack, type EditorAdjustments } from '../editor/layers';
 import { isStoredImageModelSlug, type StoredImageModelSlug } from '../utils/openaiModels';
 
 export type EditorLineageTargetMode = 'whole-composition' | 'selected-layers';
@@ -258,7 +258,7 @@ function buildEditorLayers(input: {
         : null;
 
     return {
-        layered: !!input.layerStack && input.layerStack.layers.some((layer) => layer.kind !== 'base'),
+        layered: !!input.layerStack && hasDurableLayerStack(input.layerStack),
         count: input.layerStack?.layers.length ?? null,
         visibleCount: input.layerStack?.layers.filter((layer) => layer.visible).length ?? null,
         aiResultLayer,

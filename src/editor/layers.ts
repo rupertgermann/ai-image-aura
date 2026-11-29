@@ -1,10 +1,24 @@
-import { isLayerBlendMode, type ApiCostLedger, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack, type CompositionAdjustments } from '../db/types';
+import { isLayerBlendMode, type ApiCostLedger, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack, type ImageAdjustments } from '../db/types';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 import type { ImageModelSlug } from '../utils/openaiModels';
 
 export const DEFAULT_HISTORY_LIMIT = 50;
 
-export type EditorAdjustments = CompositionAdjustments;
+export type EditorAdjustments = ImageAdjustments;
+
+export const DEFAULT_ADJUSTMENTS: EditorAdjustments = {
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+    filter: 'none',
+};
+
+export function hasAdjustments(adjustments: EditorAdjustments | undefined): boolean {
+    return !!adjustments && (adjustments.brightness !== DEFAULT_ADJUSTMENTS.brightness
+        || adjustments.contrast !== DEFAULT_ADJUSTMENTS.contrast
+        || adjustments.saturation !== DEFAULT_ADJUSTMENTS.saturation
+        || adjustments.filter !== DEFAULT_ADJUSTMENTS.filter);
+}
 
 export interface AiTransformSaveProvenance extends AiTransformTargetMetadata {
     aiEditPrompt: string;
@@ -86,12 +100,7 @@ export function createEditorDraft(image: ArchiveImage): EditorDraft {
 
     return {
         layerStack,
-        adjustments: layerStack.adjustments ?? {
-            brightness: 100,
-            contrast: 100,
-            saturation: 100,
-            filter: 'none',
-        },
+        adjustments: layerStack.adjustments ?? DEFAULT_ADJUSTMENTS,
         references: image.references ?? [],
         selectedLayerIds: ['base'],
         primarySelectedLayerId: 'base',
@@ -106,7 +115,7 @@ export function repairEditorDraftForImage(draft: EditorDraft, image: ArchiveImag
 }
 
 export function hasDurableLayerStack(layerStack: ArchiveLayerStack): boolean {
-    return layerStack.layers.some((layer) => layer.kind !== 'base');
+    return layerStack.layers.some((layer) => layer.kind !== 'base' || hasAdjustments(layer.adjustments));
 }
 
 export function addUploadedLayer(

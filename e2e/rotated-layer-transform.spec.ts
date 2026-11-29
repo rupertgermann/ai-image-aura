@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { OPENAI_IMAGE_MODEL } from '../src/utils/openaiModels';
 
@@ -43,6 +43,97 @@ async function openEditor(page: Page) {
     await expect(page.locator('.editor-stage canvas').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save as copy', exact: true })).toBeEnabled();
 }
+
+test('PNG export matches the preview of a filtered fractional quarter-turn layer', async ({ page, context, baseURL }, testInfo) => {
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await page.goto('/');
+    await page.evaluate(async (model) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 256;
+        const drawing = canvas.getContext('2d');
+        if (!drawing) throw new Error('Canvas unavailable');
+        drawing.fillStyle = '#2878c8';
+        drawing.fillRect(0, 0, 256, 256);
+        const base = canvas.toDataURL();
+        canvas.width = 64;
+        canvas.height = 53;
+        drawing.fillStyle = '#dc6428';
+        drawing.fillRect(0, 0, 64, 53);
+        drawing.clearRect(0, 0, 64 / 3, 53 / 2);
+        drawing.fillStyle = 'rgba(102,44,170,.65)';
+        drawing.fillRect(32, 0, 32, 53);
+        const modulePath = '/src/archive/ArchiveStore.ts';
+        const { archiveStore }: typeof import('../src/archive/ArchiveStore') = await import(modulePath);
+        const common = { blendMode: 'normal', visible: true } as const;
+        await archiveStore.save({
+            id: 'rotation-parity', url: base, prompt: 'Rotated artwork', timestamp: '2026-09-29',
+            model, width: 256, height: 256, quality: 'medium', aspectRatio: '256x256', background: 'auto',
+            layerStack: {
+                canvasWidth: 256, canvasHeight: 256,
+                adjustments: { brightness: 86, contrast: 122, saturation: 87, filter: 'none' },
+                layers: [
+                    { ...common, id: 'base', name: 'Base', kind: 'base', assetUrl: base, x: 0, y: 0, width: 256, height: 256, rotation: 0, opacity: 1, locked: true },
+                    {
+                        ...common, id: 'rotated', name: 'Rotated', kind: 'uploaded', assetUrl: canvas.toDataURL(),
+                        x: 40.4, y: 42.25, width: 99.6, height: 80.4, rotation: 90, opacity: 0.56, locked: false,
+                        adjustments: { brightness: 73, contrast: 109, saturation: 174, filter: 'grayscale(100%)' },
+                    },
+                ],
+            },
+        });
+    }, OPENAI_IMAGE_MODEL);
+    await page.reload();
+    await openEditor(page);
+    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    await brightness.press('ArrowRight');
+    await expect(brightness).toHaveValue('87');
+    const previewCanvas = page.locator('.editor-stage canvas').first();
+    await expect(previewCanvas).toHaveJSProperty('width', 256);
+    await expect(previewCanvas).toHaveJSProperty('height', 256);
+    await expect.poll(async () => (await previewCanvas.boundingBox())?.width).toBe(256);
+    await expect.poll(() => previewCanvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected Editor canvas');
+        const drawing = element.getContext('2d');
+        if (!drawing) throw new Error('Canvas unavailable');
+        const base = drawing.getImageData(0, 0, 1, 1).data;
+        const overlay = drawing.getImageData(100, 100, 1, 1).data;
+        return base[3] === 255 && overlay.some((channel, index) => channel !== base[index]);
+    })).toBe(true);
+    const preview = await previewCanvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected Editor canvas');
+        return element.toDataURL().split(',')[1];
+    });
+    await writeFile(testInfo.outputPath('preview.png'), Buffer.from(preview, 'base64'));
+
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Open image: Rotated artwork', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('dialog', { name: 'Image details' }).getByRole('button', { name: 'Download', exact: true }).click();
+    const exportPath = testInfo.outputPath('export.png');
+    await (await download).saveAs(exportPath);
+    const exported = (await readFile(exportPath)).toString('base64');
+    const maxChannelDelta = await page.evaluate(async ({ preview, exported }) => {
+        const decode = async (base64: string) => {
+            const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+            const canvas = document.createElement('canvas');
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            const drawing = canvas.getContext('2d');
+            if (!drawing) throw new Error('Canvas unavailable');
+            drawing.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            return drawing.getImageData(0, 0, canvas.width, canvas.height);
+        };
+        const actual = await decode(exported);
+        const expected = await decode(preview);
+        if (actual.width !== expected.width || actual.height !== expected.height) {
+            throw new Error('Preview and export dimensions differ');
+        }
+        return actual.data.reduce((max, channel, index) => Math.max(max, Math.abs(channel - expected.data[index])), 0);
+    }, { preview, exported });
+    expect(maxChannelDelta).toBeLessThanOrEqual(2);
+});
 
 for (const scenario of cases) {
     test(`rotated artwork survives AI and save/reopen: ${scenario.name}`, async ({ page, context, baseURL }, testInfo) => {

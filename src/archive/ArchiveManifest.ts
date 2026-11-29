@@ -100,6 +100,7 @@ export function createLayerStackMetadata(layerStack: ArchiveManifestLayerStack):
             blendMode: layer.blendMode,
             visible: layer.visible,
             locked: layer.locked,
+            ...(layer.adjustments && { adjustments: layer.adjustments }),
             assetUrl: '',
         })),
     };
@@ -180,26 +181,25 @@ function parseArchiveManifestLayerStack(value: unknown): ArchiveManifestLayerSta
     return {
         canvasWidth: requireNumber(value.canvasWidth, 'layer stack canvasWidth'),
         canvasHeight: requireNumber(value.canvasHeight, 'layer stack canvasHeight'),
-        adjustments: parseAdjustments(value.adjustments),
+        adjustments: parseAdjustments(value.adjustments, 'composition'),
         layers: value.layers.map(parseArchiveManifestLayer),
     };
 }
 
-function parseAdjustments(value: unknown): ArchiveLayerStack['adjustments'] {
+function parseAdjustments(value: unknown, target: 'composition' | 'layer'): ArchiveLayerStack['adjustments'] {
     if (value == null) return undefined;
-    if (!isRecord(value)) throw new Error('Invalid composition adjustments');
-    const values = [value.brightness, value.contrast, value.saturation];
-    if (!values.every((entry) => typeof entry === 'number' && Number.isFinite(entry) && entry >= 0 && entry <= 200)
-        || typeof value.filter !== 'string'
-        || !['none', 'grayscale(100%)', 'sepia(100%)', 'blur(5px)'].includes(value.filter)) {
-        throw new Error('Invalid composition adjustments');
+    if (!isRecord(value)) throw new Error(`Invalid ${target} adjustments`);
+    const { brightness, contrast, saturation, filter } = value;
+    if (!isAdjustmentAmount(brightness) || !isAdjustmentAmount(contrast) || !isAdjustmentAmount(saturation)
+        || typeof filter !== 'string'
+        || !['none', 'grayscale(100%)', 'sepia(100%)', 'blur(5px)'].includes(filter)) {
+        throw new Error(`Invalid ${target} adjustments`);
     }
-    return {
-        brightness: value.brightness as number,
-        contrast: value.contrast as number,
-        saturation: value.saturation as number,
-        filter: value.filter,
-    };
+    return { brightness, contrast, saturation, filter };
+}
+
+function isAdjustmentAmount(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 200;
 }
 
 function parseArchiveManifestLayer(value: unknown): ArchiveManifestLayer {
@@ -207,6 +207,7 @@ function parseArchiveManifestLayer(value: unknown): ArchiveManifestLayer {
         throw new Error('Invalid archive layer entry');
     }
 
+    const adjustments = parseAdjustments(value.adjustments, 'layer');
     return {
         id: requireString(value.id, 'layer id'),
         name: requireString(value.name, 'layer name'),
@@ -221,6 +222,7 @@ function parseArchiveManifestLayer(value: unknown): ArchiveManifestLayer {
         blendMode: optionalLayerBlendMode(value.blendMode),
         visible: requireBoolean(value.visible, 'layer visible'),
         locked: requireBoolean(value.locked, 'layer locked'),
+        ...(adjustments && { adjustments }),
     };
 }
 

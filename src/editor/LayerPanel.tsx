@@ -2,6 +2,7 @@ import Presence from '../components/Presence';
 import { useState } from 'react';
 import { Copy, Eye, EyeOff, Lock, LockOpen, Trash2, ChevronUp, ChevronDown, GripVertical } from 'lucide-react';
 import { ARCHIVE_LAYER_BLEND_MODES, type ArchiveLayerBlendMode, type ArchiveLayerStack } from '../db/types';
+import { buildCanvasFilter } from './renderLayerStack';
 
 interface LayerPanelProps {
     layerStack: ArchiveLayerStack;
@@ -78,7 +79,7 @@ export function LayerPanel({
             </div>
             {selectedLayerIds.length > 0 && (
                 <div className="layer-selection-summary">
-                    {selectedLayerIds.length} selected - {selectedEditableCount} editable
+                    {selectedLayerIds.length} selected - {selectedEditableCount} movable
                 </div>
             )}
             <div className="layer-list">
@@ -131,7 +132,9 @@ export function LayerPanel({
                                 <GripVertical size={14} />
                             </span>
                             <span className="layer-thumbnail" aria-hidden="true">
-                                <img src={layer.assetUrl} alt="" loading="lazy" draggable={false} />
+                                <img src={layer.assetUrl} alt="" loading="lazy" draggable={false} style={{
+                                    filter: buildCanvasFilter(layer.adjustments, 36 / Math.min(layer.width, layer.height)),
+                                }} />
                             </span>
                             <button
                                 className="layer-name"

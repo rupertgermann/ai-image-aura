@@ -13,9 +13,17 @@ import { getImageModelUiChoices, imageModelSupportsTransformMask } from '../imag
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { getAiTransformReferenceWarning, renderAiTransformEditInput } from '../editor/aiTransform';
 import { classifyTransformMaskCoverage } from '../editor/transformMask';
-import { planAiTransformTarget, type EditorDraft } from '../editor/layers';
+import { hasAdjustments, planAiTransformTarget, type EditorDraft } from '../editor/layers';
+import type { EffectTarget } from '../editor/useEditorSession';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+
+const FILTER_OPTIONS = {
+    'none': 'Normal',
+    'grayscale(100%)': 'B&W',
+    'sepia(100%)': 'Sepia',
+    'blur(5px)': 'Soft',
+};
 
 interface EditorViewProps {
     isActive: boolean;
@@ -45,6 +53,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const [aiEditModel, setAiEditModel] = useState<ImageModelSlug>(defaultModel);
     const [adjustmentsOpen, setAdjustmentsOpen] = useLocalStorage('editor_adjustments_open', true);
     const [filtersOpen, setFiltersOpen] = useLocalStorage('editor_filters_open', true);
+    const [effectTarget, setEffectTarget] = useLocalStorage<EffectTarget>('editor_effect_target', 'composition');
     const [maskEditorOpen, setMaskEditorOpen] = useState(false);
     const [maskTargetUrl, setMaskTargetUrl] = useState<string | null>(null);
     const [maskLoading, setMaskLoading] = useState(false);
@@ -68,13 +77,12 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         draftError,
         beginAdjustment,
         endAdjustment,
-        brightness,
+        effectLayer,
+        canEditEffects,
+        targetAdjustments,
         setBrightness,
-        contrast,
         setContrast,
-        saturation,
         setSaturation,
-        filter,
         setFilter,
         adjustments,
         draft,
@@ -123,9 +131,11 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         image,
         imageCredential,
         model: aiEditModel,
+        effectTarget,
         maskImage: supportsTransformMask ? transformMaskFile : null,
         onSave,
     });
+    const { brightness, contrast, saturation, filter } = targetAdjustments;
     const aiReferenceWarning = getAiTransformReferenceWarning(aiEditModel, referenceImages.length, draft);
     useEffect(() => { onBusyChange(aiLoading || saving || importing); }, [aiLoading, saving, importing, onBusyChange]);
 
@@ -475,6 +485,26 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                         </div>
                     )}
 
+                    <div className="sidebar-group option-group">
+                        <label htmlFor="editor-effect-target">Effect target</label>
+                        <select
+                            id="editor-effect-target"
+                            value={effectTarget}
+                            aria-describedby={effectTarget === 'layer' ? 'editor-effect-layer' : undefined}
+                            onChange={(event) => setEffectTarget(event.target.value === 'layer' ? 'layer' : 'composition')}
+                        >
+                            <option value="composition">Composition</option>
+                            <option value="layer">Selected layer</option>
+                        </select>
+                        {effectTarget === 'layer' && (
+                            <output id="editor-effect-layer" className="slider-label">
+                                {!effectLayer ? 'Select one layer to edit its effects.'
+                                    : !canEditEffects ? `Unlock ${effectLayer.name} to edit its effects.`
+                                        : `${effectLayer.name}${effectLayer.visible ? '' : ' (hidden)'}`}
+                            </output>
+                        )}
+                    </div>
+
                     <div className="sidebar-group">
                         <button
                             className="section-title section-toggle"
@@ -497,6 +527,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 <input
                                     aria-label="Brightness" aria-valuetext={`${brightness}%`}
                                     type="range" min="0" max="200" value={brightness}
+                                    disabled={!canEditEffects}
                                     onChange={(e) => setBrightness(Number(e.target.value))}
                                     className="editor-slider"
                                     onPointerDown={beginAdjustment}
@@ -514,6 +545,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 <input
                                     aria-label="Contrast" aria-valuetext={`${contrast}%`}
                                     type="range" min="0" max="200" value={contrast}
+                                    disabled={!canEditEffects}
                                     onChange={(e) => setContrast(Number(e.target.value))}
                                     className="editor-slider"
                                     onPointerDown={beginAdjustment}
@@ -531,6 +563,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 <input
                                     aria-label="Saturation" aria-valuetext={`${saturation}%`}
                                     type="range" min="0" max="200" value={saturation}
+                                    disabled={!canEditEffects}
                                     onChange={(e) => setSaturation(Number(e.target.value))}
                                     className="editor-slider"
                                     onPointerDown={beginAdjustment}
@@ -556,26 +589,18 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                         </button>
                         <div id="editor-filters-panel" className="collapsible-section-body" hidden={!filtersOpen} inert={!filtersOpen}>
                             <div className="filter-grid">
-                                <button
-                                    className={`filter-btn ${filter === 'none' ? 'active' : ''}`}
-                                    aria-pressed={filter === 'none'}
-                                    onClick={() => setFilter('none')}
-                                >Normal</button>
-                                <button
-                                    className={`filter-btn ${filter === 'grayscale(100%)' ? 'active' : ''}`}
-                                    aria-pressed={filter === 'grayscale(100%)'}
-                                    onClick={() => setFilter('grayscale(100%)')}
-                                >B&W</button>
-                                <button
-                                    className={`filter-btn ${filter === 'sepia(100%)' ? 'active' : ''}`}
-                                    aria-pressed={filter === 'sepia(100%)'}
-                                    onClick={() => setFilter('sepia(100%)')}
-                                >Sepia</button>
-                                <button
-                                    className={`filter-btn ${filter === 'blur(5px)' ? 'active' : ''}`}
-                                    aria-pressed={filter === 'blur(5px)'}
-                                    onClick={() => setFilter('blur(5px)')}
-                                >Soft</button>
+                                {Object.entries(FILTER_OPTIONS).map(([value, label]) => {
+                                    const active = (effectTarget === 'composition' || !!effectLayer) && filter === value;
+                                    return (
+                                        <button
+                                            key={value}
+                                            className={`filter-btn ${active ? 'active' : ''}`}
+                                            aria-pressed={active}
+                                            disabled={!canEditEffects}
+                                            onClick={() => setFilter(value)}
+                                        >{label}</button>
+                                    );
+                                })}
                             </div>
                         </div>
                     </div>
@@ -684,7 +709,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                     </details>
 
                     <div className="editor-actions">
-                        <button className="btn-ghost" onClick={resetAdjustments} disabled={brightness === 100 && contrast === 100 && saturation === 100 && filter === 'none'}><RotateCcw size={18} /> Reset adjustments</button>
+                        <button className="btn-ghost" onClick={resetAdjustments} disabled={!canEditEffects || !hasAdjustments(targetAdjustments)}><RotateCcw size={18} /> Reset adjustments</button>
                         <button className="btn-ghost" onClick={revertDraft} disabled={!isDirty}><Undo2 size={18} /> Revert to saved image</button>
                     </div>
                 </fieldset>
