@@ -61,7 +61,7 @@ test('the Autopilot summary follows its result when runs fail or replace it', as
     await run.click();
     await confirm.click();
     try {
-        await expect(page.getByText('Autopilot candidate: iteration 2', { exact: true })).toBeVisible();
+        await expect(page.getByText('Autopilot candidate: iteration 2 Autopilot is evaluating and refining this run.', { exact: true })).toBeVisible();
         await expect(page.locator('.autopilot-thumbnail.best').getByAltText('Autopilot iteration 1', { exact: true })).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath('live-candidate-and-best.png') });
     } finally {
