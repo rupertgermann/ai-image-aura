@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Image as KonvaImage, Layer, Rect, Stage, Transformer } from 'react-konva';
 import Konva from 'konva';
 import type { ArchiveLayer, ArchiveLayerStack } from '../db/types';
-import type { EditorAdjustments } from './layers';
-import { applyCompositionAdjustments, drawAdjustedLayerImage, toCompositeOperation } from './renderLayerStack';
+import { hasAdjustments, type EditorAdjustments } from './layers';
+import { applyCompositionAdjustments, buildCanvasFilter, drawAdjustedLayerImage, toCompositeOperation } from './renderLayerStack';
 
 // The editor draws in document pixels and scales the finished stage for display.
 Konva.pixelRatio = 1;
@@ -15,6 +15,15 @@ interface EditorCanvasProps {
     primarySelectedLayerId: string | null;
     onSelectLayer: (layerId: string, additive?: boolean) => void;
     onTransformLayer: (layerId: string, patch: { x: number; y: number; width: number; height: number; rotation: number }) => void;
+}
+
+function fitLayerCanvases(layer: Konva.Layer, pixelRatio: number) {
+    const hit = layer.getHitCanvas();
+    if (hit.getPixelRatio() === pixelRatio) return false;
+
+    hit.setPixelRatio(pixelRatio);
+    if (layer.hasName('controls')) layer.getCanvas().setPixelRatio(pixelRatio);
+    return true;
 }
 
 export function EditorCanvas({
@@ -35,11 +44,20 @@ export function EditorCanvas({
         observer.observe(viewportRef.current!);
         return () => observer.disconnect();
     }, []);
-    const scale = Math.max(0.001, Math.min((viewport.width - 32) / layerStack.canvasWidth, (viewport.height - 32) / layerStack.canvasHeight, 1));
+    const { canvasWidth, canvasHeight } = layerStack;
+    const scale = Math.max(0.001, Math.min((viewport.width - 32) / canvasWidth, (viewport.height - 32) / canvasHeight, 1));
+    const auxiliaryPixelRatio = Math.min(1, Math.max(scale * window.devicePixelRatio, 2 / Math.min(canvasWidth, canvasHeight)));
     const selectedLayer = layerStack.layers.find((layer) => layer.id === primarySelectedLayerId);
     const canTransform = selectedLayer?.visible && !selectedLayer.locked;
 
     useEffect(() => { contentLayerRef.current?.batchDraw(); }, [adjustments]);
+
+    useLayoutEffect(() => {
+        const artwork = contentLayerRef.current;
+        const controls = transformerRef.current?.getLayer();
+        if (artwork && fitLayerCanvases(artwork, auxiliaryPixelRatio)) artwork.drawHit();
+        if (controls && fitLayerCanvases(controls, auxiliaryPixelRatio)) controls.draw();
+    }, [auxiliaryPixelRatio]);
 
     useEffect(() => {
         const node = primarySelectedLayerId ? layerRefs.current.get(primarySelectedLayerId) : null;
@@ -54,10 +72,15 @@ export function EditorCanvas({
     return (
         <div ref={viewportRef} className="editor-canvas-frame">
         <Stage
-            width={layerStack.canvasWidth}
-            height={layerStack.canvasHeight}
+            key={`${canvasWidth}x${canvasHeight}`}
+            width={canvasWidth}
+            height={canvasHeight}
             className="editor-stage"
-            style={{ width: layerStack.canvasWidth, height: layerStack.canvasHeight, transform: `translate(-50%, -50%) scale(${scale})` }}
+            style={{ width: canvasWidth, height: canvasHeight, transform: `translate(-50%, -50%) scale(${scale})` }}
+            onAdd={({ child }: Konva.KonvaEventObject<unknown>) => {
+                // Konva emits add before sizing and drawing the new layer.
+                if (child instanceof Konva.Layer) fitLayerCanvases(child, auxiliaryPixelRatio);
+            }}
             onMouseDown={(event) => {
                 if (event.target === event.target.getStage()) {
                     onSelectLayer('base');
@@ -68,7 +91,20 @@ export function EditorCanvas({
                 ref={contentLayerRef}
                 onDraw={() => {
                     const context = contentLayerRef.current?.getCanvas().getContext()._context;
-                    if (context) applyCompositionAdjustments(context, adjustments);
+                    if (!context) return;
+                    const { style } = context.canvas;
+                    // Keep transforms responsive when the settled pixels require software filters.
+                    if (typeof context.filter !== 'string' && hasAdjustments(adjustments)
+                        && (Konva.isDragging() || transformerRef.current?.isTransforming())) {
+                        style.filter = buildCanvasFilter(adjustments);
+                        style.clipPath = 'inset(0)';
+                        return;
+                    }
+                    if (style.filter) {
+                        style.removeProperty('filter');
+                        style.removeProperty('clip-path');
+                    }
+                    applyCompositionAdjustments(context, adjustments);
                 }}
             >
                 {layerStack.layers.map((layer) => (
@@ -87,7 +123,7 @@ export function EditorCanvas({
                     />
                 ))}
             </Layer>
-            <Layer>
+            <Layer name="controls">
                 {layerStack.layers.filter((layer) => layer.visible && selectedLayerIds.includes(layer.id)
                     && (layer.locked || layer.id !== primarySelectedLayerId)).map((layer) => (
                     <Rect

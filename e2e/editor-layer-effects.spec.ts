@@ -315,3 +315,90 @@ test('keeps base-only effects editable and matches the downscaled export', async
     await writeFile(testInfo.outputPath('brightness-stripes-profile.json'), JSON.stringify(brightnessComparison, null, 2));
     expect(brightnessComparison.maxChannelDelta).toBeLessThanOrEqual(16);
 });
+
+test('preserves effects and transparency without Canvas filters', async ({ page, context }, testInfo) => {
+    await context.addInitScript(() => Reflect.deleteProperty(CanvasRenderingContext2D.prototype, 'filter'));
+    await page.goto('/');
+    const source = await page.evaluate(() => {
+        if ('filter' in CanvasRenderingContext2D.prototype) throw new Error('Native Canvas filters are still enabled');
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1024;
+        const drawing = canvas.getContext('2d');
+        if (!drawing) throw new Error('Canvas unavailable');
+        drawing.fillStyle = 'rgba(160, 80, 40, 0.5)';
+        drawing.fillRect(0, 0, 512, 1024);
+        return canvas.toDataURL().split(',')[1];
+    });
+    const title = 'Transparent effects study';
+    await generateArtwork(page, title, source);
+    const canvas = page.locator('.editor-stage canvas').first();
+    const canvasPng = async () => Buffer.from(await canvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Editor canvas is unavailable');
+        return element.toDataURL().split(',')[1];
+    }), 'base64');
+    const { target, base, overlay, sepia } = effectControls(page);
+    const contrast = page.getByRole('slider', { name: 'Contrast', exact: true });
+    const saturation = page.getByRole('slider', { name: 'Saturation', exact: true });
+    const soft = page.getByRole('button', { name: 'Soft', exact: true });
+    await base.click();
+    await target.selectOption({ label: 'Selected layer' });
+    await contrast.press('End');
+    await saturation.press('Home');
+    await target.selectOption({ label: 'Composition' });
+    await sepia.click();
+
+    const expected = [[86, 77, 60, 128], [0, 0, 0, 0]];
+    const expectColors = () => expect.poll(async () => {
+        const { colors } = await inspectPng(page, await canvasPng());
+        return Math.max(...colors.flatMap((pixel, point) => pixel.map((channel, index) => Math.abs(channel - expected[point][index]))));
+    }).toBeLessThanOrEqual(3);
+    await expectColors();
+    await saveArtwork(page);
+    await editArtwork(page, title);
+    await target.selectOption({ label: 'Composition' });
+    await expect(sepia).toHaveAttribute('aria-pressed', 'true');
+    await expectColors();
+    await base.click();
+    await target.selectOption({ label: 'Selected layer' });
+    await expect(contrast).toHaveValue('200');
+    await expect(saturation).toHaveValue('0');
+    await soft.click();
+
+    const edgePixel = () => canvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Editor canvas is unavailable');
+        const drawing = element.getContext('2d');
+        if (!drawing) throw new Error('Canvas unavailable');
+        return Array.from(drawing.getImageData(512, 256, 1, 1).data);
+    });
+    await expect.poll(async () => {
+        const [red, green, blue, alpha] = await edgePixel();
+        return Math.max(Math.abs(red - 86), Math.abs(green - 77), Math.abs(blue - 60), Math.abs(alpha - 59));
+    }).toBeLessThanOrEqual(6);
+
+    await page.getByLabel('Add image layers', { exact: true }).setInputFiles({
+        name: 'Overlay.png', mimeType: 'image/png', buffer: Buffer.from(source, 'base64'),
+    });
+    await expect(overlay).toBeVisible();
+    await target.selectOption({ label: 'Composition' });
+    await soft.click();
+    const stage = await canvas.boundingBox();
+    if (!stage) throw new Error('Editor canvas is unavailable');
+    await page.mouse.move(stage.x + 0.4 * stage.width, stage.y + 0.5 * stage.height);
+    await page.mouse.down();
+    try {
+        await page.mouse.move(stage.x + 0.65 * stage.width, stage.y + 0.5 * stage.height, { steps: 8 });
+        await expect(canvas).toHaveCSS('filter', /blur\(5px\)/);
+    } finally {
+        await page.mouse.up();
+    }
+    await expect(canvas).toHaveCSS('filter', 'none');
+    await expect.poll(async () => (await inspectPng(page, await canvasPng())).colors[1][3]).toBeGreaterThan(100);
+
+    const preview = await canvasPng();
+    await writeFile(testInfo.outputPath('fallback-preview.png'), preview);
+    await saveArtwork(page);
+    const png = await downloadArtwork(page, title, testInfo.outputPath('fallback-export.png'));
+    const comparison = await inspectPng(page, png, preview);
+    await writeFile(testInfo.outputPath('fallback-pixel-comparison.json'), JSON.stringify(comparison, null, 2));
+    expect(comparison.maxChannelDelta).toBeLessThanOrEqual(2);
+});
