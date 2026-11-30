@@ -418,7 +418,7 @@ describe('openAiImageProvider', () => {
             await expect(openAiImageProvider.edit({
                 credential: 'sk-test', model: IMAGE_MODEL_REGISTRY[OPENAI_IMAGE_MODEL],
                 prompt: 'a cat in a hat',
-            })).rejects.toThrow('No image data returned from OpenAI');
+            })).rejects.toThrow('OpenAI did not return an image or provide a reason.');
         } finally {
             vi.unstubAllGlobals();
         }

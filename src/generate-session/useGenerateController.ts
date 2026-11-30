@@ -423,13 +423,15 @@ export function useGenerateController({
             });
             const batchResults = buildGenerateResultSlots(results);
             const successfulResult = getFirstSuccessfulResultSlot(batchResults);
-            if (!successfulResult) {
+            const batchError = successfulResult ? null : [...new Set(batchResults.flatMap((result) =>
+                result.status === 'failed' ? [result.error] : [],
+            ))].join('\n\n') || 'Generation failed for every batch result.';
+            if (batchError) {
                 const restoration = restorationRef.current;
                 const previousBatch = currentBatch
                     ?? (restoration?.session === session ? await restoration.batch : null);
                 if (getFirstSuccessfulResultSlot(previousBatch?.results ?? [])) {
-                    const failure = batchResults.find((result) => result.status === 'failed');
-                    throw new Error(failure?.error ?? 'Generation failed for every batch result.');
+                    throw new Error(batchError);
                 }
             }
             const batchSnapshot: GenerateBatchSnapshot = {
@@ -442,9 +444,9 @@ export function useGenerateController({
             if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(null);
             await adoptBatch({ snapshot: batchSnapshot, autopilotSummary: null });
 
-            if (!successfulResult) {
+            if (batchError) {
                 updateDraft({ isSaved: false });
-                setError('Generation failed for every batch result.');
+                setError(batchError);
                 completionNotification = {
                     title: 'Generation failed',
                     body: 'Every batch result failed.',

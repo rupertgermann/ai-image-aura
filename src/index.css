@@ -2106,6 +2106,7 @@ textarea.aura-input {
     max-height: 50dvh;
     overflow: auto;
     overflow-wrap: anywhere;
+    white-space: pre-line;
 }
 
 .confirm-actions {
