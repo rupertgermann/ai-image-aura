@@ -18,6 +18,7 @@ export const openAiImageProvider: ImageProvider = {
 };
 
 const OPENAI_PARTIAL_IMAGE_COUNT = 3;
+const OPENAI_NO_IMAGE_REASON = 'OpenAI did not return an image or provide a reason.';
 
 async function requestOpenAiImages(request: ImageProviderRequest): Promise<ImageProviderResponse[]> {
     const isEdit = request.referenceImages && request.referenceImages.length > 0;
@@ -92,31 +93,36 @@ async function requestOpenAiImages(request: ImageProviderRequest): Promise<Image
         body,
     });
 
-    if (!response.ok) {
-        const errorData = await response.json().catch((): { error?: { message?: string } } | null => null);
-        throw new Error(errorData?.error?.message || `OpenAI API Error: ${response.status}`);
-    }
-
-    if (streamPartialImages && isEventStreamResponse(response)) {
+    if (response.ok && streamPartialImages && isEventStreamResponse(response)) {
         return readOpenAiImageStream(response, request.onPartialImage);
     }
 
-    const data: unknown = await response.json();
+    const responseJson = response.json();
+    const data: unknown = await (response.ok ? responseJson : responseJson.catch(() => null));
+    const responseError = isRecord(data) ? getOpenAiErrorMessage(data.error) : undefined;
+    if (!response.ok) {
+        throw new Error(responseError ?? `OpenAI API Error: ${response.status}`);
+    }
+    if (responseError) {
+        throw new Error(responseError);
+    }
     if (!isRecord(data) || (data.data !== undefined && !Array.isArray(data.data))) {
         throw new Error('Malformed response from OpenAI');
     }
     if (!Array.isArray(data.data) || data.data.length === 0) {
-        throw new Error('No image data returned from OpenAI');
+        throw new Error(OPENAI_NO_IMAGE_REASON);
     }
 
     const images = data.data;
     return images.map((image) => {
-        if (!isRecord(image) || (typeof image.b64_json !== 'string' && typeof image.error !== 'string')) {
+        if (!isRecord(image)) {
             return { error: 'Malformed image result from OpenAI' };
         }
+        if (typeof image.b64_json !== 'string' || !image.b64_json) {
+            return { error: getOpenAiErrorMessage(image.error) ?? 'Malformed image result from OpenAI' };
+        }
         return {
-            ...(typeof image.b64_json === 'string' ? { b64_json: image.b64_json } : {}),
-            ...(typeof image.error === 'string' ? { error: image.error } : {}),
+            b64_json: image.b64_json,
             ...(typeof image.revised_prompt === 'string' ? { revised_prompt: image.revised_prompt } : {}),
             ...(typeof image.size === 'string' ? { size: image.size } : typeof data.size === 'string' ? { size: data.size } : {}),
             ...(typeof image.quality === 'string' ? { quality: image.quality } : typeof data.quality === 'string' ? { quality: data.quality } : {}),
@@ -131,6 +137,27 @@ async function requestOpenAiImages(request: ImageProviderRequest): Promise<Image
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function getOpenAiErrorMessage(error: unknown): string | undefined {
+    if (typeof error === 'string') return error.trim() || undefined;
+    if (!isRecord(error)) return undefined;
+
+    const message = typeof error.message === 'string' ? error.message.trim() : '';
+    const code = typeof error.code === 'string' ? error.code.trim() : '';
+    if (code === 'moderation_blocked') {
+        const details = error.moderation_details;
+        const stage = isRecord(details) ? details.moderation_stage : undefined;
+        let reason = 'OpenAI’s safety checks blocked this image generation.';
+        if (stage === 'input') reason = 'OpenAI’s safety checks blocked the prompt or reference images.';
+        if (stage === 'output') reason = 'OpenAI’s safety checks blocked the generated image.';
+        return message ? `${reason}\n${message}` : reason;
+    }
+
+    if (message) return message;
+    const type = typeof error.type === 'string' && error.type !== 'error' ? error.type.trim() : '';
+    const identifier = code || type;
+    return identifier ? `OpenAI reported an image generation error (${identifier}).` : undefined;
 }
 
 function isEventStreamResponse(response: Response) {
@@ -182,7 +209,7 @@ async function readOpenAiImageStream(
 
         const completedImages = completed.images;
         if (!completedImages || completedImages.length === 0) {
-            throw new Error('No image data returned from OpenAI');
+            throw new Error(OPENAI_NO_IMAGE_REASON);
         }
 
         return completedImages;
@@ -199,21 +226,15 @@ function parseOpenAiImageEventStream(
 ) {
     let completedImages: ImageProviderResponse[] | null = null;
     const buffer = drainEventStreamBlocks(eventStream, (block) => {
-        const nextImages = parseOpenAiImageEventBlock(block, onPartialImage);
-        if (nextImages) {
-            completedImages = nextImages;
-        }
+        completedImages ??= parseOpenAiImageEventBlock(block, onPartialImage);
     });
 
-    if (buffer.trim()) {
-        const nextImages = parseOpenAiImageEventBlock(buffer, onPartialImage);
-        if (nextImages) {
-            completedImages = nextImages;
-        }
+    if (!completedImages && buffer.trim()) {
+        completedImages = parseOpenAiImageEventBlock(buffer, onPartialImage);
     }
 
     if (!completedImages || completedImages.length === 0) {
-        throw new Error('No image data returned from OpenAI');
+        throw new Error(OPENAI_NO_IMAGE_REASON);
     }
 
     return completedImages;
@@ -250,12 +271,13 @@ function parseOpenAiImageEventBlock(
         return null;
     }
 
-    const eventType = [
-        event.name,
-        typeof payload.type === 'string' ? payload.type : '',
-        typeof payload.event === 'string' ? payload.event : '',
-    ].join(' ').toLowerCase();
+    const eventTypes = [event.name, payload.type, payload.event];
+    const error = getOpenAiErrorMessage(payload.error);
+    if (error || eventTypes.includes('error')) {
+        throw new Error(error ?? getOpenAiErrorMessage(payload) ?? OPENAI_NO_IMAGE_REASON);
+    }
 
+    const eventType = eventTypes.filter((type) => typeof type === 'string').join(' ').toLowerCase();
     if (eventType.includes('partial_image')) {
         const b64Json = extractImageB64Json(payload);
         if (b64Json && onPartialImage) {
@@ -335,19 +357,21 @@ function extractImageResponses(
     }
 
     const b64Json = extractImageB64Json(record);
-    return b64Json
-        ? [{
-            b64_json: b64Json,
-            ...(typeof record.revised_prompt === 'string' ? { revised_prompt: record.revised_prompt } : {}),
-            ...(actualParameters.size ? { size: actualParameters.size } : {}),
-            ...(actualParameters.quality ? { quality: actualParameters.quality } : {}),
-            ...(record.usage !== undefined || actualParameters.usage !== undefined ? {
-                usage: record.usage ?? actualParameters.usage,
-                usageScope: record.usage !== undefined ? 'result' : actualParameters.usageScope,
-                ...(record.usage === undefined && actualParameters.usageImageCount ? { usageImageCount: actualParameters.usageImageCount } : {}),
-            } : {}),
-        }]
-        : [];
+    if (!b64Json) {
+        const error = getOpenAiErrorMessage(record.error);
+        return error ? [{ error }] : [];
+    }
+    return [{
+        b64_json: b64Json,
+        ...(typeof record.revised_prompt === 'string' ? { revised_prompt: record.revised_prompt } : {}),
+        ...(actualParameters.size ? { size: actualParameters.size } : {}),
+        ...(actualParameters.quality ? { quality: actualParameters.quality } : {}),
+        ...(record.usage !== undefined || actualParameters.usage !== undefined ? {
+            usage: record.usage ?? actualParameters.usage,
+            usageScope: record.usage !== undefined ? 'result' : actualParameters.usageScope,
+            ...(record.usage === undefined && actualParameters.usageImageCount ? { usageImageCount: actualParameters.usageImageCount } : {}),
+        } : {}),
+    }];
 }
 
 function extractImageB64Json(value: unknown): string | null {

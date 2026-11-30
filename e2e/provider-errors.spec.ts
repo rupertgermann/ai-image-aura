@@ -104,6 +104,59 @@ test('a completed streaming image survives a trailing reset and remains download
     await details.screenshot({ path: testInfo.outputPath('completed-stream-archive.png') });
 });
 
+const reportedPrompt = 'film still from a Alice Rohrwacher movie set in 2015, directed by Fantasy, featuring An starship in a city, captured in the iconic style of Atsushi Okui. The image evokes a sense of Low-key lighting and nostalgia. The composition is a Wide shot, with intense lighting, rendered in the rich, nostalgic tones of Kodachrome film. The scene includes atmospheric, featuring detailed textures, dramatic contrasts, and a cinematic atmosphere, creating a visually striking and memorable artwork.';
+
+for (const { model, response, expectedMessage } of [
+    {
+        model: 'gpt-image-2.6-flare',
+        response: `event: error\ndata: ${JSON.stringify({
+            type: 'error',
+            code: 'moderation_blocked',
+            message: 'Your request was rejected by the moderation system.',
+            moderation_details: { moderation_stage: 'input' },
+        })}\n\n`,
+        expectedMessage: 'OpenAI’s safety checks blocked the prompt or reference images. Your request was rejected by the moderation system.',
+    },
+    {
+        model: 'gpt-image-2.6-sunburst',
+        response: `data: ${JSON.stringify({ error: {
+            type: 'image_generation_user_error',
+            code: 'moderation_blocked',
+            moderation_details: { moderation_stage: 'output' },
+        } })}\n\n`,
+        expectedMessage: 'OpenAI’s safety checks blocked the generated image.',
+    },
+]) {
+    test(`${model} shows its streamed moderation failure in the generation dialog`, async ({ page }, testInfo) => {
+        await page.route('https://api.openai.com/v1/images/generations', async (route) => {
+            expect(route.request().postDataJSON()).toMatchObject({ model, stream: true });
+            await route.fulfill({ contentType: 'text/event-stream', body: response });
+        });
+        await page.getByLabel('Image model', { exact: true }).selectOption(model);
+        await page.getByLabel('Prompt', { exact: true }).fill(reportedPrompt);
+        await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Generate error' });
+        await expect(dialog.getByRole('alert')).toHaveText(expectedMessage);
+        await dialog.screenshot({ path: testInfo.outputPath('openai-moderation.png'), animations: 'disabled' });
+    });
+}
+
+test('the generation dialog shows HTTP error details and distinguishes an unexplained empty response', async ({ page }, testInfo) => {
+    const cases = [
+        { status: 429, json: { error: { message: 'Your project has reached its spend limit.' } }, expected: 'Your project has reached its spend limit.' },
+        { status: 503, json: { error: { code: 'server_is_overloaded' } }, expected: 'OpenAI reported an image generation error (server_is_overloaded).' },
+        { status: 200, json: { data: [] }, expected: 'OpenAI did not return an image or provide a reason.' },
+    ];
+    const dialog = page.getByRole('dialog', { name: 'Generate error' });
+    for (const { status, json, expected } of cases) {
+        await page.route('https://api.openai.com/v1/images/generations', (route) => route.fulfill({ status, json }), { times: 1 });
+        await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+        await expect(dialog.getByRole('alert')).toHaveText(expected);
+        await dialog.screenshot({ path: testInfo.outputPath(`openai-response-${status}.png`), animations: 'disabled' });
+        await dialog.getByRole('button', { name: 'Close' }).click();
+    }
+});
+
 test('a failed generation preserves completed batch results and can be retried', async ({ page }, testInfo) => {
     let requests = 0;
     await page.route('https://api.openai.com/v1/images/generations', async (route) => {
@@ -144,14 +197,17 @@ test('a first failed batch shows slot errors and a partial retry keeps its succe
     let requests = 0;
     await page.route('https://api.openai.com/v1/images/generations', async (route) => {
         requests += 1;
-        await route.fulfill(requests === 1
-            ? { status: 502, contentType: 'text/plain', body: 'upstream unavailable' }
-            : { json: { data: [{ b64_json: imageBase64 }, { error: 'Second result unavailable' }] } });
+        await route.fulfill({ json: { data: requests === 1
+            ? [{ error: { message: 'First result unavailable' } }, { error: 'Second result unavailable' }]
+            : [{ b64_json: imageBase64 }, { error: 'Second result unavailable' }] } });
     });
     await page.getByLabel('BATCH SIZE', { exact: true }).selectOption('2');
     await page.getByRole('button', { name: 'Generate 2 images', exact: true }).click();
-    await expect(page.getByRole('alert')).toHaveText('Generation failed for every batch result.');
-    await expect(page.getByText('OpenAI API Error: 502', { exact: true })).toHaveCount(2);
+    const dialog = page.getByRole('dialog', { name: 'Generate error' });
+    await expect(dialog.getByRole('alert')).toHaveText('First result unavailable Second result unavailable');
+    const resultSlots = page.locator('.result-slot-card');
+    await expect(resultSlots.getByText('First result unavailable', { exact: true })).toBeVisible();
+    await expect(resultSlots.getByText('Second result unavailable', { exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('first-batch-failure.png'), fullPage: true });
     await page.getByRole('dialog', { name: 'Generate error' }).getByRole('button', { name: 'Close' }).click();
