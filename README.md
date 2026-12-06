@@ -67,6 +67,15 @@ npm run dev
 
 Open the app in your browser and configure the provider for your chosen [model](#supported-models) in **Settings**.
 
+### Local image server (Qwen Image 2.1 + FLUX.2 klein 4B)
+
+```bash
+scripts/qwen-sd-server.sh setup   # once: builds sd-server + llama-swap, downloads weights
+scripts/qwen-sd-server.sh serve   # serves both models on http://127.0.0.1:1234
+```
+
+Enter `http://127.0.0.1:1234` in **Settings → Local server (stable-diffusion.cpp)**, save it, and use **Test connection**. Change the port with `SD_PORT` if LM Studio already uses 1234. See [Qwen Image 2.1 local server](#qwen-image-21-local-server) for single-model and manual setup.
+
 ### Qwen Image 2.1 local server
 
 Quick path: `scripts/qwen-sd-server.sh setup`, then `start`, then `test` in a second terminal. The manual steps are below.
