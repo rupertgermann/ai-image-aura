@@ -4,11 +4,14 @@ import { OPENAI_IMAGE_MODEL } from '../src/utils/openaiModels';
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
 
 async function settle(page: Page) {
-    await page.evaluate(async () => {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-        const finite = document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
-        await Promise.allSettled(finite.map((animation) => animation.finished));
-    });
+    await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    // CSS transition promises can stay pending after their transitions finish.
+    await page.waitForFunction(() => !document.getAnimations().some((animation) =>
+        animation.effect?.getTiming().iterations !== Infinity
+        && (animation.pending || animation.playState === 'running'),
+    ));
 }
 
 async function expectExit(locator: Locator, dismiss: () => Promise<unknown>) {
