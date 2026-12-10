@@ -35,7 +35,7 @@ describe('saveArchiveImage edit', () => {
         const deps = { archive: { get: async () => null, save: vi.fn(async (image: ArchiveImage) => image), remove: vi.fn() }, lineage: createStore() };
         const flat = await saveArchiveImage({ kind: 'edit', sourceImage: createArchiveImage(), updatedUrl: 'data:image/png;base64,flattened', context: context }, deps);
         expect(createEditorDraft(flat).adjustments.brightness).toBe(100);
-        expect(createEditorDraft(flat).layerStack.layers[0].assetUrl).toBe(flat.url);
+        expect(createEditorDraft(flat).layerStack.layers[0]).toMatchObject({ kind: 'base', assetUrl: flat.url });
 
         const layered = await saveArchiveImage({ kind: 'edit', sourceImage: createArchiveImage(), updatedUrl: flat.url, context: { ...context, layerStack: createLayerStack() } }, deps);
         expect(createEditorDraft(layered).adjustments).toEqual(context.adjustments);

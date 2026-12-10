@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Image as KonvaImage, Layer, Rect, Stage, Transformer } from 'react-konva';
 import Konva from 'konva';
 import type { ArchiveLayer, ArchiveLayerStack } from '../db/types';
+import { hasSameLayerContent, prepareLayerContent, type LayerDrawable } from './layerContent';
 import { hasAdjustments, type EditorAdjustments } from './layers';
 import { applyCompositionAdjustments, buildCanvasFilter, drawAdjustedLayerImage, toCompositeOperation } from './renderLayerStack';
 
@@ -14,6 +15,7 @@ interface EditorCanvasProps {
     selectedLayerIds: string[];
     primarySelectedLayerId: string | null;
     onSelectLayer: (layerId: string, additive?: boolean) => void;
+    onContentStatusChange?: (layerStack: ArchiveLayerStack, status: { ready: boolean; error: string | null }) => void;
     onTransformLayer: (layerId: string, patch: { x: number; y: number; width: number; height: number; rotation: number }) => void;
 }
 
@@ -32,6 +34,7 @@ export function EditorCanvas({
     selectedLayerIds,
     primarySelectedLayerId,
     onSelectLayer,
+    onContentStatusChange,
     onTransformLayer,
 }: EditorCanvasProps) {
     const transformerRef = useRef<Konva.Transformer>(null);
@@ -49,6 +52,7 @@ export function EditorCanvas({
     const auxiliaryPixelRatio = Math.min(1, Math.max(scale * window.devicePixelRatio, 2 / Math.min(canvasWidth, canvasHeight)));
     const selectedLayer = layerStack.layers.find((layer) => layer.id === primarySelectedLayerId);
     const canTransform = selectedLayer?.visible && !selectedLayer.locked;
+    const preparedLayers = usePreparedLayerContent(layerStack, onContentStatusChange);
 
     useEffect(() => { contentLayerRef.current?.batchDraw(); }, [adjustments]);
 
@@ -111,6 +115,7 @@ export function EditorCanvas({
                     <CanvasLayerImage
                         key={layer.id}
                         layer={layer}
+                        image={getPreparedDrawable(preparedLayers, layer)}
                         setNode={(node) => {
                             if (node) {
                                 layerRefs.current.set(layer.id, node);
@@ -150,6 +155,8 @@ export function EditorCanvas({
                     borderStrokeWidth={1 / scale}
                     enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right']}
                     keepRatio
+                    shiftBehavior={selectedLayer?.kind === 'text' ? 'none' : 'default'}
+                    flipEnabled={false}
                 />
             </Layer>
         </Stage>
@@ -159,16 +166,17 @@ export function EditorCanvas({
 
 function CanvasLayerImage({
     layer,
+    image,
     setNode,
     onSelect,
     onTransform,
 }: {
     layer: ArchiveLayer;
+    image: LayerDrawable | undefined;
     setNode: (node: Konva.Image | null) => void;
     onSelect: (additive: boolean) => void;
     onTransform: (patch: { x: number; y: number; width: number; height: number; rotation: number }) => void;
 }) {
-    const image = useLoadedImage(layer.assetUrl);
     const imageRef = useRef<Konva.Image>(null);
 
     useEffect(() => {
@@ -183,7 +191,7 @@ function CanvasLayerImage({
     return (
         <KonvaImage
             ref={imageRef}
-            image={image ?? undefined}
+            image={image}
             x={layer.x + layer.width / 2}
             y={layer.y + layer.height / 2}
             offsetX={layer.width / 2}
@@ -216,43 +224,62 @@ function CanvasLayerImage({
                 const node = event.target;
                 const width = Math.max(1, node.width() * node.scaleX());
                 const height = Math.max(1, node.height() * node.scaleY());
-                node.scaleX(1);
-                node.scaleY(1);
-                onTransform({
+                const patch = {
                     x: node.x() - width / 2,
                     y: node.y() - height / 2,
                     width,
                     height,
                     rotation: node.rotation(),
-                });
+                };
+                node.scale({ x: 1, y: 1 });
+                node.position({ x: layer.x + layer.width / 2, y: layer.y + layer.height / 2 });
+                node.rotation(layer.rotation);
+                onTransform(patch);
             }}
         />
     );
 }
 
-function useLoadedImage(source: string) {
-    const [image, setImage] = useState<HTMLImageElement | null>(null);
+type PreparedLayers = ReadonlyMap<string, { layer: ArchiveLayer; drawable: LayerDrawable }>;
+
+function getPreparedDrawable(prepared: PreparedLayers, layer: ArchiveLayer) {
+    const entry = prepared.get(layer.id);
+    return entry && hasSameLayerContent(entry.layer, layer) ? entry.drawable : undefined;
+}
+
+function usePreparedLayerContent(
+    layerStack: ArchiveLayerStack,
+    onContentStatusChange: EditorCanvasProps['onContentStatusChange'],
+) {
+    const [prepared, setPrepared] = useState<PreparedLayers>(new Map());
+    const previous = useRef(prepared);
 
     useEffect(() => {
         let cancelled = false;
-        const nextImage = new Image();
-        nextImage.crossOrigin = 'anonymous';
-        nextImage.onload = () => {
-            if (!cancelled) {
-                setImage(nextImage);
-            }
-        };
-        nextImage.onerror = () => {
-            if (!cancelled) {
-                setImage(null);
-            }
-        };
-        nextImage.src = source;
+        const visibleLayers = layerStack.layers.filter((layer) => layer.visible);
+        const artwork = visibleLayers.map((layer) =>
+            getPreparedDrawable(previous.current, layer) ?? prepareLayerContent(layer),
+        );
+        void Promise.allSettled(artwork).then((results) => {
+            if (cancelled) return;
 
-        return () => {
-            cancelled = true;
-        };
-    }, [source]);
+            const next = new Map<string, { layer: ArchiveLayer; drawable: LayerDrawable }>();
+            let error: string | null = null;
+            results.forEach((result, index) => {
+                const layer = visibleLayers[index];
+                if (result.status === 'fulfilled') {
+                    next.set(layer.id, { layer, drawable: result.value });
+                } else {
+                    error ??= result.reason instanceof Error ? result.reason.message : 'Layer artwork could not be loaded.';
+                }
+            });
+            previous.current = next;
+            setPrepared(next);
+            onContentStatusChange?.(layerStack, { ready: error === null, error });
+        });
 
-    return image;
+        return () => { cancelled = true; };
+    }, [layerStack, onContentStatusChange]);
+
+    return prepared;
 }

@@ -6,7 +6,7 @@ import { DEFAULT_GENERATE_DRAFT } from '../generate-session/GenerateSession';
 import { saveArchiveImage } from './saveArchiveImage';
 import { loadLineageTimeline } from '../lineage/loadLineageTimeline';
 import type { ArchiveStore } from './ArchiveStore';
-import type { ArchiveImage } from '../db/types';
+import { isRasterLayer, type ArchiveImage } from '../db/types';
 import { buildArchiveZip, importArchiveZip, LINEAGE_MANIFEST_FILE } from './ArchiveTransfer';
 import { createLineageStore, type LineageMetadataPort, type LineageStep, type LineageStore } from '../lineage/LineageStore';
 import { OPENAI_IMAGE_MODEL, OPENAI_RESPONSES_MODEL } from '../utils/openaiModels';
@@ -433,7 +433,7 @@ describe('ArchiveTransfer', () => {
         expect(summary.missingAssetFiles).toEqual([]);
         const imported = archiveStore.images.get('layered-image');
         expect(imported?.layerStack?.adjustments).toEqual(adjustments);
-        expect(imported?.layerStack?.layers.map((layer) => [layer.id, layer.assetUrl])).toEqual([
+        expect(imported?.layerStack?.layers.map((layer) => [layer.id, isRasterLayer(layer) && layer.assetUrl])).toEqual([
             ['base', 'data:image/png;base64,aaaa'],
             ['upload', 'data:image/png;base64,bBBB'],
         ]);

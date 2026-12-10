@@ -71,7 +71,9 @@ for (const missing of ['reference', 'layer', 'image']) {
         expect(result.preserved).toEqual(result.original);
         expect(result.steps).toEqual([result.originalStep]);
         expect(result.reference).toBe(result.original.references?.[0].split(',')[1]);
-        expect(result.layer).toBe(result.original.layerStack?.layers[0].assetUrl?.split(',')[1]);
+        const baseLayer = result.original.layerStack?.layers[0];
+        if (baseLayer?.kind !== 'base') throw new Error('Expected the original base layer');
+        expect(result.layer).toBe(baseLayer.assetUrl.split(',')[1]);
         await page.reload();
         const controls = await page.evaluate(async ({ complete, partial }) => {
             const archivePath = '/src/archive/ArchiveStore.ts';

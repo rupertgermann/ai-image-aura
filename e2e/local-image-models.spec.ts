@@ -669,7 +669,11 @@ test('Qwen decomposition rejects incomplete jobs and preserves movable RGBA laye
         ],
     });
     if (!stack) throw new Error('The Archive ZIP is missing its decomposed layer stack');
-    expect(await Promise.all(stack.layers.map((layer) => readZipFile(zip, layer.assetFileName).async('base64')))).toEqual([source, red, blue]);
+    const layerAssets = stack.layers.map((layer) => {
+        if (!('assetFileName' in layer)) throw new Error('Expected a raster layer asset in the decomposed stack');
+        return readZipFile(zip, layer.assetFileName).async('base64');
+    });
+    expect(await Promise.all(layerAssets)).toEqual([source, red, blue]);
     const images = page.getByRole('button', { name: `Open image: ${name}`, exact: true });
     await expect(images).toHaveCount(2);
     await images.first().click();

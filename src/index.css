@@ -1484,6 +1484,17 @@ textarea.aura-input {
     gap: var(--element-gap);
 }
 
+.layer-create-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--element-gap);
+}
+
+.layer-create-actions button {
+    flex: 1 0 auto;
+    min-height: 36px;
+}
+
 .layer-selection-summary {
     color: var(--color-muted);
     font-family: var(--font-suisse-intl-mono);
@@ -1528,6 +1539,9 @@ textarea.aura-input {
 }
 
 .layer-thumbnail {
+    display: grid;
+    place-items: center;
+    color: var(--color-muted);
     width: 36px;
     height: 36px;
     overflow: hidden;
@@ -1556,6 +1570,51 @@ textarea.aura-input {
     padding: var(--spacing-8);
     border: 1px solid color-mix(in srgb, var(--color-steel) 40%, transparent);
     background: color-mix(in srgb, var(--color-snow) 70%, transparent);
+}
+
+.layer-properties {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--element-gap);
+    min-width: 0;
+    border: 0;
+}
+
+.layer-property {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: var(--color-muted);
+    font-family: var(--font-suisse-intl-mono);
+    font-size: var(--text-caption);
+}
+
+.layer-property-wide {
+    grid-column: 1 / -1;
+}
+
+.layer-property :is(input, select) {
+    min-height: 32px;
+}
+
+.layer-property input[type="color"] {
+    padding: 2px;
+    cursor: pointer;
+}
+
+.layer-property input[type="color"]:disabled {
+    cursor: not-allowed;
+}
+
+.layer-transparent-fill {
+    display: flex;
+    align-items: center;
+    align-self: end;
+    gap: 6px;
+    min-height: 32px;
+    color: var(--color-muted);
+    font-family: var(--font-suisse-intl-mono);
+    font-size: var(--text-caption);
 }
 
 .layer-blend-control {

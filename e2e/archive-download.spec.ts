@@ -82,7 +82,11 @@ test('Archive downloads only the selection and restores an editable copy with it
     expect(await zip.file(image.imageFileName!)!.async('nodebuffer')).toEqual(Buffer.from(saved.copy.url.split(',')[1], 'base64'));
     expect(image.references).toHaveLength(1);
     expect(image.layerStack!.layers).toHaveLength(2);
-    for (const file of [...image.references.map((reference) => reference.fileName), ...image.layerStack!.layers.map((layer) => layer.assetFileName)]) {
+    const layerFiles = image.layerStack!.layers.map((layer) => {
+        if (!('assetFileName' in layer)) throw new Error('Expected a raster layer asset in the v1 ZIP');
+        return layer.assetFileName;
+    });
+    for (const file of [...image.references.map((reference) => reference.fileName), ...layerFiles]) {
         expect(await zip.file(file)!.async('nodebuffer')).toEqual(fixture);
     }
     expect(zip.file(`aura-${sourceId}.png`)).toBeNull();

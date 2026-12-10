@@ -1,7 +1,7 @@
-import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
+import { isRasterLayer, type ArchiveImage, type ArchiveLayerStack } from '../db/types';
 import { storage, type StorageProvider } from '../services/StorageService';
 import { archiveMetadataPort } from '../db/AuraPersistence';
-import { createDurableLayerStackMetadata, getArchiveImageBlobKey } from './ArchiveAssets';
+import { createDurableLayerStackMetadata, decodeArchiveSvgSource, encodeArchiveSvgSource, getArchiveImageBlobKey } from './ArchiveAssets';
 
 export type SaveArchiveImageInput = Omit<ArchiveImage, 'id' | 'timestamp'> & {
     id?: string;
@@ -75,11 +75,15 @@ class LocalArchiveStore implements ArchiveStore {
         const existing = await this.metadata.get(id);
         const timestamp = input.timestamp ?? existing?.timestamp ?? this.clock();
         const referenceIds = input.references?.map((_, index) => index) ?? [];
-        const layerIds = new Set(input.layerStack?.layers.map((layer) => layer.id) ?? []);
-        const previousLayerIds = existing?.layerStack?.layers.map((layer) => layer.id) ?? [];
+        const layerAssets = new Map<string, string>();
+        for (const layer of input.layerStack?.layers ?? []) {
+            if (isRasterLayer(layer)) layerAssets.set(layer.id, layer.assetUrl);
+            if (layer.kind === 'svg') layerAssets.set(layer.id, encodeArchiveSvgSource(layer.svgSource));
+        }
+        const previousLayerIds = getLayerAssetIds(existing?.layerStack);
         const snapshot = await captureArchiveAssetSnapshot(this.blobs, id, existing?.referenceIds ?? [], previousLayerIds);
         const touchedReferenceIds = [...new Set([...(existing?.referenceIds ?? []), ...referenceIds])];
-        const touchedLayerIds = [...new Set([...previousLayerIds, ...layerIds])];
+        const touchedLayerIds = [...new Set([...previousLayerIds, ...layerAssets.keys()])];
         const durableLayerStack = createDurableLayerStackMetadata(input.layerStack);
         const favoriteMetadata = input.favorite ? { favorite: true } : {};
 
@@ -90,8 +94,8 @@ class LocalArchiveStore implements ArchiveStore {
             const staleReferenceIds = (existing?.referenceIds ?? []).filter((index) => !nextReferenceIds.has(index));
             await Promise.all(staleReferenceIds.map((index) => this.blobs.remove(getArchiveReferenceBlobKey(id, index))));
 
-            await Promise.all((input.layerStack?.layers ?? []).map((layer) => this.blobs.save(getArchiveLayerBlobKey(id, layer.id), layer.assetUrl)));
-            const staleLayerIds = previousLayerIds.filter((layerId) => !layerIds.has(layerId));
+            await Promise.all(Array.from(layerAssets, ([layerId, asset]) => this.blobs.save(getArchiveLayerBlobKey(id, layerId), asset)));
+            const staleLayerIds = previousLayerIds.filter((layerId) => !layerAssets.has(layerId));
             await Promise.all(staleLayerIds.map((layerId) => this.blobs.remove(getArchiveLayerBlobKey(id, layerId))));
 
             await this.metadata.save({
@@ -149,7 +153,7 @@ class LocalArchiveStore implements ArchiveStore {
 
     async remove(id: string): Promise<void> {
         const existing = await this.metadata.get(id);
-        const previousLayerIds = existing?.layerStack?.layers.map((layer) => layer.id) ?? [];
+        const previousLayerIds = getLayerAssetIds(existing?.layerStack);
         const snapshot = await captureArchiveAssetSnapshot(
             this.blobs,
             id,
@@ -259,6 +263,10 @@ const getArchiveReferenceBlobKey = (id: string, index: number) => `ref_${id}_${i
 
 const getArchiveLayerBlobKey = (id: string, layerId: string) => `layer_${id}_${layerId}`;
 
+function getLayerAssetIds(layerStack?: ArchiveLayerStack): string[] {
+    return layerStack?.layers.filter((layer) => isRasterLayer(layer) || layer.kind === 'svg').map((layer) => layer.id) ?? [];
+}
+
 const getArchiveImageIdFromBlobKey = (key: string) => {
     if (!key.startsWith('img_') || key.length === 'img_'.length) {
         return null;
@@ -276,10 +284,22 @@ async function hydrateLayerStackAssets(
         return undefined;
     }
 
-    const layers = await Promise.all(layerStack.layers.map(async (layer) => ({
-        ...layer,
-        assetUrl: await blobs.load(getArchiveLayerBlobKey(id, layer.id)) ?? layer.assetUrl,
-    })));
+    const layers = await Promise.all(layerStack.layers.map(async (layer) => {
+        const key = getArchiveLayerBlobKey(id, layer.id);
+        if (isRasterLayer(layer)) return { ...layer, assetUrl: await blobs.load(key) ?? layer.assetUrl };
+        if (layer.kind !== 'svg') return layer;
+
+        const asset = await blobs.load(key);
+        let svgSource = '';
+        if (asset) {
+            try {
+                svgSource = decodeArchiveSvgSource(asset);
+            } catch {
+                // Keep the flattened image available when an editable asset is damaged.
+            }
+        }
+        return { ...layer, svgSource };
+    }));
 
     return { ...layerStack, layers };
 }

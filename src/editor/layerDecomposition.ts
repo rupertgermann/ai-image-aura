@@ -1,3 +1,4 @@
+import { isRasterLayer } from '../db/types';
 import { imageWorkflow } from '../image-workflow/ImageWorkflow';
 import { fileToDataURL } from '../utils/file';
 import { QWEN_IMAGE_LAYERED_IMAGE_MODEL } from '../utils/openaiModels';
@@ -15,7 +16,7 @@ export function planLayerDecompositionTarget(draft: EditorDraft, mode: Decomposi
     if (draft.selectedLayerIds.length !== 1) return null;
     const [id] = draft.selectedLayerIds;
     const layer = draft.layerStack.layers.find((layer) => layer.id === id && layer.visible);
-    if (!layer) return null;
+    if (!layer || !isRasterLayer(layer)) return null;
     const targetBounds = getCombinedLayerBounds(draft.layerStack, [id]);
     if (!targetBounds) return null;
 

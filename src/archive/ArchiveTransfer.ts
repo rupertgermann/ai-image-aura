@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import type { ArchiveStore } from './ArchiveStore';
-import type { ArchiveImage, ArchiveLayer, ArchiveLayerStack } from '../db/types';
+import { isRasterLayer, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack } from '../db/types';
+import { validateSvgLayerSource } from '../editor/svgLayerSource';
 import type { LineageStep } from '../lineage/types';
 import { lineageStore, type LineageStore } from '../lineage/LineageStore';
 import { downloadBlob } from '../download/download';
@@ -10,11 +11,13 @@ import {
     ARCHIVE_MANIFEST_FILE,
     LINEAGE_MANIFEST_FILE,
     ARCHIVE_MANIFEST_VERSION,
+    RASTER_ARCHIVE_MANIFEST_VERSION,
     LINEAGE_MANIFEST_VERSION,
     createEmptyLineageManifest,
     parseArchiveManifest,
     parseLineageManifest,
     type ArchiveManifestImage,
+    type ArchiveManifestLayer,
     type ArchiveManifestLayerStack,
 } from './ArchiveManifest';
 
@@ -65,11 +68,7 @@ export async function buildArchiveZip(images: ArchiveImage[], deps: BuildArchive
         }));
         const layerStack = image.layerStack ? {
             ...image.layerStack,
-            layers: await Promise.all(image.layerStack.layers.map(async ({ assetUrl, ...layer }) => {
-                const assetFileName = `aura-${image.id}-layer-${layer.id}.png`;
-                zip.file(assetFileName, await imageUrlToBytes(assetUrl));
-                return { ...layer, assetFileName };
-            })),
+            layers: await Promise.all(image.layerStack.layers.map((layer) => addLayerToZip(zip, image.id, layer))),
         } : undefined;
 
         archiveManifestImages.push({
@@ -94,7 +93,9 @@ export async function buildArchiveZip(images: ArchiveImage[], deps: BuildArchive
         });
     }
 
-    zip.file(ARCHIVE_MANIFEST_FILE, JSON.stringify(parseArchiveManifest({ version: ARCHIVE_MANIFEST_VERSION, images: archiveManifestImages }), null, 2));
+    const version = images.some((image) => image.layerStack?.layers.some((layer) => !isRasterLayer(layer)))
+        ? ARCHIVE_MANIFEST_VERSION : RASTER_ARCHIVE_MANIFEST_VERSION;
+    zip.file(ARCHIVE_MANIFEST_FILE, JSON.stringify(parseArchiveManifest({ version, images: archiveManifestImages }), null, 2));
 
     const collectedSteps = await collectLineageSteps(lineageCollections, deps.lineageStore);
     const lineageSteps = await addLineageAssetsToZip(zip, collectedSteps);
@@ -115,6 +116,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
     const lineageManifest = lineageFile
         ? parseLineageManifest(JSON.parse(await lineageFile.async('text')))
         : createEmptyLineageManifest();
+    const svgSources = await readZipSvgSources(zip, archiveManifest.images);
     const missingAssetFiles: string[] = [];
     const importedImageIds: string[] = [];
     const skippedImageIds = new Set<string>();
@@ -141,7 +143,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
 
             references.push(await blobToDataUrl(await referenceFile.async('blob')));
         }
-        const layerStack = await importLayerStack(zip, image.layerStack, missingAssetFiles);
+        const layerStack = await importLayerStack(zip, svgSources, image.layerStack, missingAssetFiles);
         if (missingAssetFiles.length > previousMissingCount && await deps.archiveStore.get(image.id)) {
             skippedImageIds.add(image.id);
             continue;
@@ -299,24 +301,78 @@ function getImageExtension(mimeType: string): string {
     return /^(image\/)(png|jpeg|webp|gif)$/.exec(mimeType)?.[2] ?? 'bin';
 }
 
-async function importLayerStack(zip: JSZip, layerStack: ArchiveManifestLayerStack | undefined, missingAssetFiles: string[]): Promise<ArchiveLayerStack | undefined> {
+async function addLayerToZip(zip: JSZip, imageId: string, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
+    const fileName = `aura-${imageId}-layer-${layer.id}`;
+    if (isRasterLayer(layer)) {
+        const { assetUrl, ...metadata } = layer;
+        const assetFileName = `${fileName}.png`;
+        zip.file(assetFileName, await imageUrlToBytes(assetUrl));
+        return { ...metadata, assetFileName };
+    }
+    if (layer.kind === 'svg') {
+        const { svgSource, ...metadata } = layer;
+        validateSvgLayerSource(svgSource);
+        const assetFileName = `${fileName}.svg`;
+        zip.file(assetFileName, new TextEncoder().encode(svgSource));
+        return { ...metadata, assetFileName };
+    }
+    return layer;
+}
+
+async function readZipSvgSources(zip: JSZip, images: ArchiveManifestImage[]): Promise<Map<string, string>> {
+    const sources = new Map<string, string>();
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    for (const image of images) {
+        for (const layer of image.layerStack?.layers ?? []) {
+            if (layer.kind !== 'svg' || sources.has(layer.assetFileName)) continue;
+            const file = zip.file(layer.assetFileName);
+            if (!file) continue;
+
+            const bytes = await file.async('uint8array');
+            let source: string;
+            try {
+                source = decoder.decode(bytes);
+            } catch {
+                throw new Error(`Invalid SVG layer source in ${layer.assetFileName}. Expected UTF-8.`);
+            }
+            validateSvgLayerSource(source);
+            sources.set(layer.assetFileName, source);
+        }
+    }
+    return sources;
+}
+
+async function importLayerStack(
+    zip: JSZip,
+    svgSources: ReadonlyMap<string, string>,
+    layerStack: ArchiveManifestLayerStack | undefined,
+    missingAssetFiles: string[],
+): Promise<ArchiveLayerStack | undefined> {
     if (!layerStack) {
         return undefined;
     }
 
     const layers: ArchiveLayer[] = [];
     for (const layer of layerStack.layers) {
-        const { assetFileName, ...layerMetadata } = layer;
-        const file = zip.file(assetFileName);
-        if (!file) {
-            missingAssetFiles.push(assetFileName);
+        if (!('assetFileName' in layer)) {
+            layers.push(layer);
             continue;
         }
-
-        layers.push({
-            ...layerMetadata,
-            assetUrl: await blobToDataUrl(await file.async('blob')),
-        });
+        const { assetFileName, ...layerMetadata } = layer;
+        if (layerMetadata.kind === 'svg') {
+            const svgSource = svgSources.get(assetFileName);
+            if (svgSource !== undefined) {
+                layers.push({ ...layerMetadata, svgSource });
+                continue;
+            }
+        } else {
+            const file = zip.file(assetFileName);
+            if (file) {
+                layers.push({ ...layerMetadata, assetUrl: await blobToDataUrl(await file.async('blob')) });
+                continue;
+            }
+        }
+        missingAssetFiles.push(assetFileName);
     }
 
     return {

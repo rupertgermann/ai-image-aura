@@ -1,13 +1,19 @@
-import { isLayerBlendMode, type ActualImageParameters, type ApiCostLedger, type ArchiveLayer, type ArchiveLayerBlendMode, type ArchiveLayerKind, type ArchiveLayerStack } from '../db/types';
+import type { ActualImageParameters, ApiCostLedger, ArchiveLayerStack } from '../db/types';
 import { parseLineageMetadata } from '../lineage/lineageMetadata';
 import type { LineageStep } from '../lineage/types';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 import { parseActualImageParameters } from '../db/actualImageParameters';
+import { isRecord, parseLayerStackMetadata, requireString, type ArchiveManifestLayer, type ArchiveManifestLayerStack } from './ArchiveLayerMetadata';
+
+export type { ArchiveManifestLayer, ArchiveManifestLayerStack } from './ArchiveLayerMetadata';
 
 export const ARCHIVE_MANIFEST_FILE = 'archive-manifest.json';
 export const LINEAGE_MANIFEST_FILE = 'lineage-manifest.json';
-export const ARCHIVE_MANIFEST_VERSION = 1;
+export const RASTER_ARCHIVE_MANIFEST_VERSION = 1;
+export const ARCHIVE_MANIFEST_VERSION = 2;
 export const LINEAGE_MANIFEST_VERSION = 1;
+
+type ArchiveManifestVersion = typeof RASTER_ARCHIVE_MANIFEST_VERSION | typeof ARCHIVE_MANIFEST_VERSION;
 
 export interface ArchiveManifestReference {
     fileName: string;
@@ -34,16 +40,8 @@ export interface ArchiveManifestImage {
     layerStack?: ArchiveManifestLayerStack;
 }
 
-export interface ArchiveManifestLayer extends Omit<ArchiveLayer, 'assetUrl'> {
-    assetFileName: string;
-}
-
-export interface ArchiveManifestLayerStack extends Omit<ArchiveLayerStack, 'layers'> {
-    layers: ArchiveManifestLayer[];
-}
-
 export interface ArchiveManifest {
-    version: typeof ARCHIVE_MANIFEST_VERSION;
+    version: ArchiveManifestVersion;
     images: ArchiveManifestImage[];
 }
 
@@ -63,11 +61,14 @@ export function parseArchiveManifest(value: unknown): ArchiveManifest {
     if (!isRecord(value) || !Array.isArray(value.images)) {
         throw new Error('Invalid archive manifest');
     }
-    requireManifestVersion(value.version, ARCHIVE_MANIFEST_VERSION, 'archive manifest');
+    const { version } = value;
+    if (version !== RASTER_ARCHIVE_MANIFEST_VERSION && version !== ARCHIVE_MANIFEST_VERSION) {
+        throw new Error('Unsupported archive manifest version');
+    }
 
     return {
-        version: ARCHIVE_MANIFEST_VERSION,
-        images: value.images.map(parseArchiveManifestImage),
+        version,
+        images: value.images.map((image) => parseArchiveManifestImage(image, version)),
     };
 }
 
@@ -75,7 +76,7 @@ export function parseLineageManifest(value: unknown): LineageManifest {
     if (!isRecord(value) || !Array.isArray(value.steps)) {
         throw new Error('Invalid lineage manifest');
     }
-    requireManifestVersion(value.version, LINEAGE_MANIFEST_VERSION, 'lineage manifest');
+    if (value.version !== LINEAGE_MANIFEST_VERSION) throw new Error('Unsupported lineage manifest version');
 
     return {
         version: LINEAGE_MANIFEST_VERSION,
@@ -85,29 +86,17 @@ export function parseLineageManifest(value: unknown): LineageManifest {
 
 export function createLayerStackMetadata(layerStack: ArchiveManifestLayerStack): ArchiveLayerStack {
     return {
-        canvasWidth: layerStack.canvasWidth,
-        canvasHeight: layerStack.canvasHeight,
-        adjustments: layerStack.adjustments,
-        layers: layerStack.layers.map((layer) => ({
-            id: layer.id,
-            name: layer.name,
-            kind: layer.kind,
-            x: layer.x,
-            y: layer.y,
-            width: layer.width,
-            height: layer.height,
-            rotation: layer.rotation,
-            opacity: layer.opacity,
-            blendMode: layer.blendMode,
-            visible: layer.visible,
-            locked: layer.locked,
-            ...(layer.adjustments && { adjustments: layer.adjustments }),
-            assetUrl: '',
-        })),
+        ...layerStack,
+        layers: layerStack.layers.map((layer) => {
+            if (!('assetFileName' in layer)) return layer;
+            const { assetFileName, ...metadata } = layer;
+            void assetFileName;
+            return metadata.kind === 'svg' ? { ...metadata, svgSource: '' } : { ...metadata, assetUrl: '' };
+        }),
     };
 }
 
-function parseArchiveManifestImage(value: unknown): ArchiveManifestImage {
+function parseArchiveManifestImage(value: unknown, version: ArchiveManifestVersion): ArchiveManifestImage {
     if (!isRecord(value)) {
         throw new Error('Invalid archive image manifest entry');
     }
@@ -130,7 +119,7 @@ function parseArchiveManifestImage(value: unknown): ArchiveManifestImage {
         costLedger: sanitizeApiCostLedger(value.costLedger),
         imageFileName: optionalString(value.imageFileName),
         references: Array.isArray(value.references) ? value.references.map(parseArchiveManifestReference) : [],
-        layerStack: parseOptionalLayerStack(value.layerStack),
+        layerStack: value.layerStack == null ? undefined : parseArchiveManifestLayerStack(value.layerStack, version),
     };
 }
 
@@ -166,71 +155,20 @@ function parseLineageStep(value: unknown): LineageStep {
     };
 }
 
-function parseOptionalLayerStack(value: unknown): ArchiveManifestLayerStack | undefined {
-    if (value === undefined || value === null) {
-        return undefined;
-    }
+function parseArchiveManifestLayerStack(value: unknown, version: ArchiveManifestVersion): ArchiveManifestLayerStack {
+    return parseLayerStackMetadata<ArchiveManifestLayer>(value, (layer, entry) => {
+        const { kind } = layer;
+        if (version === RASTER_ARCHIVE_MANIFEST_VERSION && (kind === 'text' || kind === 'shape' || kind === 'svg')) {
+            throw new Error(`Invalid layer kind '${kind}' in archive manifest version 1`);
+        }
+        if (kind === 'text' || kind === 'shape') return layer;
 
-    return parseArchiveManifestLayerStack(value);
-}
-
-function parseArchiveManifestLayerStack(value: unknown): ArchiveManifestLayerStack {
-    if (!isRecord(value) || !Array.isArray(value.layers)) {
-        throw new Error('Invalid archive layer stack');
-    }
-
-    return {
-        canvasWidth: requireNumber(value.canvasWidth, 'layer stack canvasWidth'),
-        canvasHeight: requireNumber(value.canvasHeight, 'layer stack canvasHeight'),
-        adjustments: parseAdjustments(value.adjustments, 'composition'),
-        layers: value.layers.map(parseArchiveManifestLayer),
-    };
-}
-
-function parseAdjustments(value: unknown, target: 'composition' | 'layer'): ArchiveLayerStack['adjustments'] {
-    if (value == null) return undefined;
-    if (!isRecord(value)) throw new Error(`Invalid ${target} adjustments`);
-    const { brightness, contrast, saturation, filter } = value;
-    if (!isAdjustmentAmount(brightness) || !isAdjustmentAmount(contrast) || !isAdjustmentAmount(saturation)
-        || typeof filter !== 'string'
-        || !['none', 'grayscale(100%)', 'sepia(100%)', 'blur(5px)'].includes(filter)) {
-        throw new Error(`Invalid ${target} adjustments`);
-    }
-    return { brightness, contrast, saturation, filter };
-}
-
-function isAdjustmentAmount(value: unknown): value is number {
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 200;
-}
-
-function parseArchiveManifestLayer(value: unknown): ArchiveManifestLayer {
-    if (!isRecord(value)) {
-        throw new Error('Invalid archive layer entry');
-    }
-
-    const adjustments = parseAdjustments(value.adjustments, 'layer');
-    return {
-        id: requireString(value.id, 'layer id'),
-        name: requireString(value.name, 'layer name'),
-        kind: requireLayerKind(value.kind),
-        assetFileName: requireString(value.assetFileName, 'layer assetFileName'),
-        x: requireNumber(value.x, 'layer x'),
-        y: requireNumber(value.y, 'layer y'),
-        width: requireNumber(value.width, 'layer width'),
-        height: requireNumber(value.height, 'layer height'),
-        rotation: requireNumber(value.rotation, 'layer rotation'),
-        opacity: requireNumber(value.opacity, 'layer opacity'),
-        blendMode: optionalLayerBlendMode(value.blendMode),
-        visible: requireBoolean(value.visible, 'layer visible'),
-        locked: requireBoolean(value.locked, 'layer locked'),
-        ...(adjustments && { adjustments }),
-    };
-}
-
-function requireManifestVersion(value: unknown, expectedVersion: number, label: string) {
-    if (value !== expectedVersion) {
-        throw new Error(`Unsupported ${label} version`);
-    }
+        const assetFileName = requireString(entry.assetFileName, 'layer assetFileName');
+        if (kind === 'svg' && !assetFileName.toLowerCase().endsWith('.svg')) {
+            throw new Error('Invalid SVG layer asset filename. Expected an .svg entry.');
+        }
+        return { ...layer, assetFileName };
+    });
 }
 
 function requireLineageStepType(value: unknown): LineageStep['stepType'] {
@@ -249,42 +187,6 @@ function requireLineageStepType(value: unknown): LineageStep['stepType'] {
     throw new Error('Invalid lineage step type');
 }
 
-function optionalLayerBlendMode(value: unknown): ArchiveLayerBlendMode {
-    return isLayerBlendMode(value) ? value : 'normal';
-}
-
-function requireLayerKind(value: unknown): ArchiveLayerKind {
-    if (value === 'base' || value === 'uploaded' || value === 'ai-result') {
-        return value;
-    }
-
-    throw new Error('Invalid layer kind');
-}
-
-function requireString(value: unknown, label: string) {
-    if (typeof value !== 'string') {
-        throw new Error(`Invalid ${label}`);
-    }
-
-    return value;
-}
-
-function requireNumber(value: unknown, label: string) {
-    if (typeof value !== 'number') {
-        throw new Error(`Invalid ${label}`);
-    }
-
-    return value;
-}
-
-function requireBoolean(value: unknown, label: string) {
-    if (typeof value !== 'boolean') {
-        throw new Error(`Invalid ${label}`);
-    }
-
-    return value;
-}
-
 function optionalString(value: unknown) {
     return typeof value === 'string' ? value : undefined;
 }
@@ -295,8 +197,4 @@ function optionalNumber(value: unknown) {
 
 function optionalBoolean(value: unknown) {
     return typeof value === 'boolean' ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

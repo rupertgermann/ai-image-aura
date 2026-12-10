@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import type { ArchiveImage, ArchiveLayerBlendMode } from '../db/types';
+import type { ArchiveImage, ArchiveLayerBlendMode, ArchiveShapeLayer, ArchiveSvgLayer } from '../db/types';
 import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
 import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
 import { fileToDataURL } from '../utils/file';
+import { prepareLayerContent } from './layerContent';
+import { validateSvgLayerSource } from './svgLayerSource';
 import {
+    addShapeLayer,
+    addTextLayer,
     addUploadedLayer,
+    appendLayer,
     createEditorDraft,
+    createSvgLayer,
     DEFAULT_ADJUSTMENTS,
     deleteLayers,
     duplicateLayers,
@@ -17,11 +23,17 @@ import {
     reorderLayer,
     repairEditorDraftForImage,
     redoHistory,
+    transformLayer,
     undoHistory,
     updateLayer,
+    updateShapeLayer,
+    updateTextLayer,
     type EditorAdjustments,
     type EditorDraft,
     type LayerHistoryState,
+    type LayerTransform,
+    type ShapeLayerProperties,
+    type TextLayerProperties,
 } from './layers';
 
 export type EffectTarget = 'composition' | 'layer';
@@ -33,6 +45,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
     const [history, setHistory] = useState<LayerHistoryState | null>(null);
     const [draftLoading, setDraftLoading] = useState(true);
     const [draftError, setDraftError] = useState<string | null>(null);
+    const [editError, setEditError] = useState<string | null>(null);
     const [importing, setImporting] = useState(false);
     const pendingImports = useRef(0);
     const hasPendingImports = useCallback(() => pendingImports.current > 0, []);
@@ -81,6 +94,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
 
     const commitDraft = useCallback((nextDraft: EditorDraft, recordHistory = true) => {
         if (draftLoading) return;
+        setEditError(null);
         latestDraft.current = nextDraft;
         setHistory((current) => {
             if (!current) {
@@ -124,16 +138,22 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         pendingImports.current += 1;
         setImporting(true);
         try {
-            const uploads = [];
+            const uploads: (ArchiveSvgLayer | { dataUrl: string; imageSize: Awaited<ReturnType<typeof readImageSize>>; name: string })[] = [];
             for (const file of files) {
+                if (file.type.split(';', 1)[0] === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+                    uploads.push(await prepareSvgUpload(file, draft.layerStack, makeId()));
+                    continue;
+                }
                 const dataUrl = await fileToDataURL(file);
                 uploads.push({ dataUrl, imageSize: await readImageSize(dataUrl), name: file.name || 'Uploaded layer' });
             }
             if (revision !== sessionRevision.current || !latestDraft.current) return;
 
             let nextDraft = latestDraft.current;
-            for (const { dataUrl, imageSize, name } of uploads) {
-                const result = addUploadedLayer(nextDraft.layerStack, dataUrl, makeId, name, imageSize);
+            for (const upload of uploads) {
+                const result = 'dataUrl' in upload
+                    ? addUploadedLayer(nextDraft.layerStack, upload.dataUrl, makeId, upload.name, upload.imageSize)
+                    : appendLayer(nextDraft.layerStack, upload);
                 nextDraft = {
                     ...nextDraft,
                     layerStack: result.layerStack,
@@ -144,7 +164,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
 
             commitDraft(nextDraft);
         } catch (error: unknown) {
-            if (revision === sessionRevision.current) setDraftError(error instanceof Error ? error.message : 'Could not import image layers.');
+            if (revision === sessionRevision.current) setEditError(error instanceof Error ? error.message : 'Could not import image layers.');
         } finally {
             if (revision === sessionRevision.current) {
                 pendingImports.current -= 1;
@@ -178,7 +198,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
     }, [commitDraft, draft]);
 
     const mutateLayerStack = useCallback((nextLayerStack: EditorDraft['layerStack'], nextSelection?: string[]) => {
-        if (!draft) {
+        if (!draft || nextLayerStack === draft.layerStack) {
             return;
         }
 
@@ -196,6 +216,14 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             primarySelectedLayerId,
         });
     }, [commitDraft, draft]);
+
+    const tryLayerEdit = (edit: () => void) => {
+        try {
+            edit();
+        } catch (error: unknown) {
+            setEditError(error instanceof Error ? error.message : 'Could not update the layer.');
+        }
+    };
 
     const undo = useCallback(() => {
         if (!history) return;
@@ -254,7 +282,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             const current = latestDraft.current;
             commitDraft({ ...current, references: [...current.references, ...dataUrls] });
         } catch (error: unknown) {
-            if (revision === sessionRevision.current) setDraftError(error instanceof Error ? error.message : 'Could not import reference images.');
+            if (revision === sessionRevision.current) setEditError(error instanceof Error ? error.message : 'Could not import reference images.');
         } finally {
             if (revision === sessionRevision.current) {
                 pendingImports.current -= 1;
@@ -304,7 +332,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         draftLoading,
         importing,
         hasPendingImports,
-        draftError,
+        draftError: editError ?? draftError,
         draft,
         layerStack: draft?.layerStack ?? null,
         selectedLayerIds: draft?.selectedLayerIds ?? [],
@@ -324,6 +352,22 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         moveReference,
         restoreReferences,
         addLayerFiles,
+        addTextLayer: () => tryLayerEdit(() => {
+            if (!draft) return;
+            const { layerStack, layerId } = addTextLayer(draft.layerStack, makeId);
+            mutateLayerStack(layerStack, [layerId]);
+        }),
+        addShapeLayer: (shape: ArchiveShapeLayer['shape']) => {
+            if (!draft) return;
+            const { layerStack, layerId } = addShapeLayer(draft.layerStack, makeId, shape);
+            mutateLayerStack(layerStack, [layerId]);
+        },
+        editTextLayer: (layerId: string, patch: Partial<TextLayerProperties>) => tryLayerEdit(() => {
+            if (draft) mutateLayerStack(updateTextLayer(draft.layerStack, layerId, patch));
+        }),
+        editShapeLayer: (layerId: string, patch: Partial<ShapeLayerProperties>) => tryLayerEdit(() => {
+            if (draft) mutateLayerStack(updateShapeLayer(draft.layerStack, layerId, patch));
+        }),
         selectLayer,
         selectLayers,
         clearSelection: () => selectLayers([]),
@@ -344,7 +388,9 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             if (nextLayerStack === draft.layerStack) return;
             mutateLayerStack(nextLayerStack);
         },
-        updateLayerTransform: (layerId: string, patch: { x?: number; y?: number; width?: number; height?: number; rotation?: number }) => draft && mutateLayerStack(updateLayer(draft.layerStack, layerId, patch)),
+        updateLayerTransform: (layerId: string, patch: LayerTransform) => tryLayerEdit(() => {
+            if (draft) mutateLayerStack(transformLayer(draft.layerStack, layerId, patch));
+        }),
         duplicateSelectedLayers: () => {
             if (!draft) return;
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
@@ -378,6 +424,20 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
 
 export function equalReferences(first: readonly string[], second: readonly string[]) {
     return first.length === second.length && first.every((reference, index) => reference === second[index]);
+}
+
+async function prepareSvgUpload(file: File, layerStack: EditorDraft['layerStack'], id: string): Promise<ArchiveSvgLayer> {
+    const name = file.name || 'SVG layer';
+    try {
+        const svgSource = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+        const size = validateSvgLayerSource(svgSource);
+        const layer = createSvgLayer(layerStack, { id, name, svgSource, size });
+        await prepareLayerContent(layer);
+        return layer;
+    } catch (error: unknown) {
+        const detail = error instanceof Error ? ` ${error.message}` : '';
+        throw new Error(`Could not import SVG “${name}”.${detail}`, { cause: error });
+    }
 }
 
 function readImageSize(source: string): Promise<{ width: number; height: number } | undefined> {
