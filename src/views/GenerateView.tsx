@@ -1,8 +1,8 @@
 import type { GenerationSaveRequest } from '../archive/saveArchiveImage';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, Loader2, Download, Archive, Trash2, Upload, X, ImagePlus } from 'lucide-react';
+import { Sparkles, Loader2, Download, Archive, Trash2, Upload, X, ImagePlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ArchiveImage } from '../db/types';
-import { generateSessionStore, getImageModelDraftKey, useGenerateDraft, type GenerateDraft } from '../generate-session/GenerateSession';
+import { generateSessionStore, getActiveGenerateModel, getImageModelDraftKey, useGenerateDraft, type GenerateDraft } from '../generate-session/GenerateSession';
 import { addGeneratedResultAsReferenceFromAction, useGenerateController, type GenerateResultSlot } from '../generate-session/useGenerateController';
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { useReferenceImageCollection } from '../references/useReferenceImageCollection';
@@ -21,19 +21,29 @@ import {
 import { DEFAULT_AUTOPILOT_MAX_ITERATIONS, DEFAULT_AUTOPILOT_SATISFACTION_THRESHOLD, MAX_AUTOPILOT_ITERATIONS } from '../autopilot/AutopilotSession';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import type { CompletionNotificationPort } from '../app/CompletionNotificationPort';
+import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
+import { LocalImageRunCaption, LocalImageRunControls } from '../generate-session/LocalImageRunControls';
+import { getLocalPromptMode, withFluxImageBoxes } from '../generate-session/localImageOptions';
+import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
+import type { LocalImageRun } from '../local-images/LocalImageRun';
 import {
     buildImageModelGenerateReferenceRunPlan,
     coerceImageModelControlValue,
     getImageModelGenerateControls,
     getImageModelUiChoices,
     getImageModelReferenceCapacityMessage,
+    imageModelSupportsGeneration,
     type ImageModelControlId,
 } from '../image-models/ImageModelControls';
 import {
     OPENAI_RESPONSES_MODEL,
     REASONING_MODEL_REGISTRY,
     isImageModelSlug,
+    isNewLocalImageModelSlug,
+    FLUX_3_IMAGE_KLEIN_IMAGE_MODEL,
+    IDEOGRAM_4_6_DEV_IMAGE_MODEL,
     LOCAL_PROVIDER,
+    LOCAL_REASONING_MODEL,
     getProviderLabel,
     resolveImageModelConfig,
     resolveReasoningModelConfig,
@@ -42,10 +52,12 @@ import {
 } from '../utils/openaiModels';
 
 interface GenerateViewProps {
+    isActive?: boolean;
     onBusyChange: (busy: boolean) => void;
     onOpenSettings: () => void;
     getProviderCredential: (provider: Provider) => string | null;
     localReasoning: LocalReasoningConfig | null;
+    localImageModels?: readonly LocalImageModelRoute[];
     onSaveImage: (request: GenerationSaveRequest) => ArchiveImage | Promise<ArchiveImage>;
     completionNotificationsEnabled?: boolean;
     completionNotificationPort?: Pick<CompletionNotificationPort, 'showCompletion'>;
@@ -107,10 +119,12 @@ const Select = ({ label, value, options, onChange, className, disabled }: {
 );
 
 const GenerateView: React.FC<GenerateViewProps> = ({
+    isActive = true,
     onBusyChange,
     onOpenSettings,
     getProviderCredential,
     localReasoning,
+    localImageModels,
     onSaveImage,
     completionNotificationsEnabled,
     completionNotificationPort,
@@ -124,14 +138,21 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const [maxIterations, setMaxIterations] = useLocalStorage('generate_autopilot_max_iterations', DEFAULT_AUTOPILOT_MAX_ITERATIONS);
     const [satisfactionThreshold, setSatisfactionThreshold] = useLocalStorage('generate_autopilot_threshold', DEFAULT_AUTOPILOT_SATISFACTION_THRESHOLD);
     const [storedReasoningModel, setReasoningModel] = useLocalStorage<string>('generate_reasoning_model', OPENAI_RESPONSES_MODEL);
-    const reasoningModel = sanitizeReasoningModel(storedReasoningModel);
     const [isDragging, setIsDragging] = useState(false);
+    const [referenceSizes, setReferenceSizes] = useState<Record<string, { width: number; height: number }>>({});
     const [viewingReferenceIndex, setViewingReferenceIndex] = useState<number | null>(null);
     const [showCostDisclosure, setShowCostDisclosure] = useState(false);
     const [autopilotNotice, setAutopilotNotice] = useState<string | null>(null);
     const { prompt, model, style, lighting, palette, isSaved } = draft;
     const activeModel = resolveImageModelConfig(model);
+    const isNewLocalModel = isNewLocalImageModelSlug(model);
+    const isAutopilotMode = mode === 'autopilot';
     const imageCredential = getProviderCredential(activeModel.provider);
+    const localRoute = useLocalImageModelRoute({ credential: imageCredential, model, active: isActive && isNewLocalModel });
+    const activeLocalRoute = localRoute.status === 'resolved' && localRoute.route.ready !== false ? localRoute.route : undefined;
+    const promptMode = getLocalPromptMode(model, activeLocalRoute, draft.localOptions);
+    const structuredPrompt = isNewLocalModel && promptMode === 'json';
+    const reasoningModel = isNewLocalModel ? LOCAL_REASONING_MODEL : sanitizeReasoningModel(storedReasoningModel);
     const activeReasoningModel = resolveReasoningModelConfig(reasoningModel);
     const isLocalReasoningModel = activeReasoningModel.provider === LOCAL_PROVIDER;
     const reasoningReady = isLocalReasoningModel ? !!localReasoning : !!getProviderCredential(activeReasoningModel.provider);
@@ -143,15 +164,22 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         [model, referenceImages],
     );
     const referencePreviews = referenceCollection.previews;
-    const { addFiles, removeAt, replaceWithDataUrls } = referenceCollection;
+    const { addFiles, removeAt, move, replaceWithDataUrls } = referenceCollection;
     const addReferenceFiles = (files: File[]) => {
         if (files.length === 0) return;
         referencesEdited.current = true;
+        if (draft.localReplay) setDraft((current) => ({ ...current, localReplay: undefined }));
         addFiles(files);
     };
     const removeReferenceAt = (index: number) => {
         referencesEdited.current = true;
+        if (draft.localReplay) setDraft((current) => ({ ...current, localReplay: undefined }));
         removeAt(index);
+    };
+    const moveReference = (from: number, to: number) => {
+        referencesEdited.current = true;
+        if (draft.localReplay) setDraft((current) => ({ ...current, localReplay: undefined }));
+        move(from, to);
     };
     const restoreTransferredReferences = useCallback((dataUrls: string[]) => {
         if (!referencesEdited.current) replaceWithDataUrls(dataUrls);
@@ -187,7 +215,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         localReasoning: localReasoning ?? undefined,
         draft,
         setDraft,
-        referenceImages: referenceRunPlan.providerReferenceImages,
+        referenceImages,
         replaceReferences: restoreTransferredReferences,
         serializeReferences: referenceCollection.serialize,
         onSaveImage,
@@ -287,11 +315,23 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         ? 'No API charges for this run.'
         : 'Hosted calls may incur API charges.';
     const runDisclosure = `Up to ${maxIterations} ${imageCalls} using ${activeModel.label} and ${maxReasoningCalls} ${reasoningCalls} using ${reasoningLabel}. ${runCosts}`;
-    const isAutopilotMode = mode === 'autopilot';
-    const imageModelReferenceWarning = referenceRunPlan.referenceLimitMessage;
+    const imageModelReferenceWarning = referenceRunPlan.referenceLimitError ?? referenceRunPlan.referenceLimitMessage;
+    const localInputError = model === FLUX_3_IMAGE_KLEIN_IMAGE_MODEL ? getFluxInputError(draft) : null;
+    const structuredAutopilot = isAutopilotMode && structuredPrompt;
+    const usesLocalReferences = isNewLocalModel && referenceRunPlan.providerReferenceImages.length > 0;
+    const localRouteCanRun = !isNewLocalModel || (usesLocalReferences
+        ? !!activeLocalRoute?.features.edits : !!activeLocalRoute?.features.generation);
+    const localRouteWarning = localRoute.status === 'error' ? localRoute.message
+        : localRoute.status === 'resolved' && !localRouteCanRun
+            ? localRoute.route.reason ?? `${activeModel.label} is unavailable on the configured local image server.`
+            : null;
+    const offeredModels = getImageModelUiChoices().filter((choice) => imageModelSupportsGeneration(choice.slug)
+        && (!isNewLocalImageModelSlug(choice.slug) || localImageModels?.some((route) =>
+            route.id === choice.slug && route.ready !== false && route.features.generation)));
+    const currentModelIsOffered = offeredModels.some((choice) => choice.slug === model);
     const resultReferenceCapacityMessage = getImageModelReferenceCapacityMessage(model, referenceImages.length, 'generation');
     const activeModelDraftKey = getImageModelDraftKey(model);
-    const activeModelControls = draft[activeModelDraftKey] as Record<string, string | number>;
+    const activeModelControls: Record<string, string | number> = { ...getActiveGenerateModel(draft).controls };
     const successfulBatchResults = currentBatchResults.filter((result) => result.status === 'success');
     const hasUnsavedSuccessfulBatchResults = successfulBatchResults.some((result) => !result.isSaved);
     const requestAction = (action: 'generate' | 'autopilot' | 'clear') => {
@@ -340,6 +380,25 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         });
     };
 
+    const reuseEffectiveCaption = (run: LocalImageRun) => {
+        if (run.model !== IDEOGRAM_4_6_DEV_IMAGE_MODEL) return;
+        const options = model === run.model ? draft.localOptions : undefined;
+        updateDraft({
+            model: run.model,
+            prompt: run.effectiveCaption,
+            localOptions: { ...options, promptMode: run.options.promptMode === 'plain' ? 'plain' : 'json' },
+            localFluxBoxes: undefined,
+            isSaved: false,
+        });
+        setMode('single-shot');
+    };
+
+    const renderLocalCaption = ({ actualParameters }: SuccessfulGenerateResultSlot) => {
+        const run = actualParameters?.localRun;
+        return <LocalImageRunCaption run={run} onReuse={run?.model === IDEOGRAM_4_6_DEV_IMAGE_MODEL && !loading && !saving
+            ? () => reuseEffectiveCaption(run) : undefined} />;
+    };
+
 
 
     return (
@@ -353,17 +412,26 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                     <div className="option-group">
                         <label htmlFor="image-model">Image model</label>
                         <select id="image-model" value={model} disabled={loading} onChange={(event) => {
-                            if (isImageModelSlug(event.target.value)) updateDraft({ model: event.target.value });
+                            const nextModel = event.target.value;
+                            if (isImageModelSlug(nextModel)) updateDraft({
+                                model: nextModel,
+                                localImage: undefined,
+                                localOptions: undefined,
+                                localFluxBoxes: undefined,
+                            });
                         }}>
-                            {getImageModelUiChoices().map((choice) => (
-                                <option key={choice.slug} value={choice.slug}>{choice.label}</option>
+                            {!currentModelIsOffered && <option value={model}>{activeModel.label}</option>}
+                            {offeredModels.map((choice) => (
+                                <option key={choice.slug} value={choice.slug}>
+                                    {choice.label}{isPreferredLocalFlux(choice.slug, localImageModels, 'generation') ? ' (preferred)' : ''}
+                                </option>
                             ))}
                         </select>
                     </div>
                     <div className="input-section">
                         <div className="prompt-header">
-                            <label htmlFor="generation-prompt">{isAutopilotMode ? 'Starting prompt' : 'Prompt'}</label>
-                            <Select
+                            <label htmlFor="generation-prompt">{structuredPrompt ? 'JSON prompt' : isAutopilotMode ? 'Starting prompt' : 'Prompt'}</label>
+                            {!structuredPrompt && <Select
                                 label="Example prompts"
                                 className="example-prompt-select"
                                 disabled={translatingGoal}
@@ -373,11 +441,11 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     { value: '', label: 'Example prompts...' },
                                     ...EXAMPLE_PROMPTS.map((e) => ({ value: e, label: e })),
                                 ]}
-                            />
+                            />}
                         </div>
                         <textarea
                             id="generation-prompt"
-                            placeholder="Describe an image. A subject, a setting, a little imagination…"
+                            placeholder={structuredPrompt ? 'Paste the complete JSON prompt…' : 'Describe an image. A subject, a setting, a little imagination…'}
                             value={prompt}
                             disabled={translatingGoal}
                             onChange={(e) => updateDraft({ prompt: e.target.value })}
@@ -413,7 +481,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             <div className="option-group">
                                 <label htmlFor="reasoning-model">Reasoning model</label>
                                 <select id="reasoning-model" value={reasoningModel} disabled={loading || translatingGoal} onChange={(event) => setReasoningModel(event.target.value)}>
-                                    {Object.values(REASONING_MODEL_REGISTRY).map(({ slug, label }) => (
+                                    {Object.values(REASONING_MODEL_REGISTRY).filter(({ provider }) => !isNewLocalModel || provider === LOCAL_PROVIDER).map(({ slug, label }) => (
                                         <option key={slug} value={slug}>{label}</option>
                                     ))}
                                 </select>
@@ -424,7 +492,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     <button
                                         className="btn-ghost autopilot-inline-btn"
                                         onClick={handleTranslateGoal}
-                                        disabled={!goal.trim() || !reasoningReady || translatingGoal || loading}
+                                        disabled={!goal.trim() || !reasoningReady || translatingGoal || loading || structuredAutopilot}
                                         aria-busy={translatingGoal}
                                     >
                                         {translatingGoal && <Loader2 className="spin" size={16} aria-hidden="true" />}
@@ -487,7 +555,9 @@ const GenerateView: React.FC<GenerateViewProps> = ({
 
                     <div className="options-grid">
                         <div className="image-model-options-grid">
-                            {getImageModelGenerateControls(model).filter((control) => !isAutopilotMode || control.id !== 'batchSize').map((control) => (
+                            {getImageModelGenerateControls(model).filter(({ id }) =>
+                                (!isAutopilotMode || id !== 'batchSize') && (model !== IDEOGRAM_4_6_DEV_IMAGE_MODEL || id !== 'aspectRatio'),
+                            ).map((control) => (
                                 <div className="option-group" key={control.id}>
                                     <label>{control.label}</label>
                                     {control.kind === 'select' ? (
@@ -496,6 +566,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                             value={String(activeModelControls[control.id] ?? '')}
                                             onChange={(value) => updateImageModelControl(control.id, value)}
                                             options={control.options}
+                                            disabled={loading}
                                         />
                                     ) : (
                                         <div className="toggle-group">
@@ -504,6 +575,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                                     key={option.value}
                                                     className={String(activeModelControls[control.id] ?? '') === option.value ? 'active' : ''}
                                                     aria-pressed={String(activeModelControls[control.id] ?? '') === option.value}
+                                                    disabled={loading}
                                                     onClick={() => updateImageModelControl(control.id, option.value)}
                                                 >{option.label}</button>
                                             ))}
@@ -513,7 +585,19 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             ))}
                         </div>
 
-                        <details className="style-options">
+                        <LocalImageRunControls
+                            model={model}
+                            route={activeLocalRoute}
+                            options={draft.localOptions}
+                            operation="generation"
+                            disabled={loading || translatingGoal || (isNewLocalModel && !activeLocalRoute)}
+                            hasReferences={referenceRunPlan.providerReferenceImages.length > 0}
+                            sourceDimensions={referenceSizes[referencePreviews[0]]}
+                            fluxBoxesText={draft.localFluxBoxes}
+                            onChange={(localOptions) => updateDraft({ localOptions })}
+                            onFluxBoxesChange={(localFluxBoxes) => updateDraft({ localFluxBoxes })}
+                        />
+                        {!structuredPrompt && <details className="style-options">
                             <summary>Style &amp; mood{[style, lighting, palette].some((value) => value !== 'none') ? ' · Applied' : ' · Optional'}</summary>
                             <div className="option-group">
                             <label>Style</label>
@@ -548,7 +632,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                 onChange={(v) => updateDraft({ palette: v })}
                             />
                         </div>
-                        </details>
+                        </details>}
                     </div>
 
                     <div
@@ -557,13 +641,16 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         onDragLeave={handleDragLeave}
                         onDrop={handleDrop}
                     >
-                        <label>REFERENCE IMAGES (OPTIONAL) {isDragging && '- DROP TO UPLOAD'}</label>
+                        <label>REFERENCE IMAGES {isDragging ? '- DROP TO UPLOAD' : '(IN ORDER)'}</label>
                         <div className="reference-grid">
                             <Presence>
                             {referencePreviews.map((url: string, idx: number) => (
-                                <div key={url} className="reference-preview glass-panel">
+                                <div key={`${url}-${idx}`} className="reference-preview glass-panel">
                                     <button className="reference-open" aria-label={`Preview reference ${idx + 1}`} onClick={() => setViewingReferenceIndex(idx)}>
-                                        <img src={url} alt={`Reference ${idx + 1}`} />
+                                        <img src={url} alt={`Reference ${idx + 1}`} onLoad={(event) => {
+                                            const { naturalWidth, naturalHeight } = event.currentTarget;
+                                            setReferenceSizes((sizes) => sizes[url] ? sizes : { ...sizes, [url]: { width: naturalWidth, height: naturalHeight } });
+                                        }} />
                                     </button>
                                     <button
                                         className="remove-ref"
@@ -576,6 +663,16 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                     >
                                         <X size={14} />
                                     </button>
+                                    {referencePreviews.length > 1 && <div style={{ position: 'absolute', bottom: 4, left: 4, display: 'flex', gap: 2 }}>
+                                        <button type="button" className="remove-ref" style={{ position: 'static' }} disabled={idx === 0}
+                                            aria-label={`Move reference ${idx + 1} earlier`} onClick={() => moveReference(idx, idx - 1)}>
+                                            <ChevronLeft size={14} />
+                                        </button>
+                                        <button type="button" className="remove-ref" style={{ position: 'static' }} disabled={idx === referencePreviews.length - 1}
+                                            aria-label={`Move reference ${idx + 1} later`} onClick={() => moveReference(idx, idx + 1)}>
+                                            <ChevronRight size={14} />
+                                        </button>
+                                    </div>}
                                 </div>
                             ))}
                             </Presence>
@@ -606,7 +703,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                         <button className="btn-ghost" onClick={() => setShowCostDisclosure(false)}>Cancel</button>
                                         <button
                                             className="btn-amber"
-                                            disabled={translatingGoal}
+                                            disabled={translatingGoal || structuredAutopilot || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
                                             onClick={() => {
                                                 setShowCostDisclosure(false);
                                                 void handleRunAutopilot();
@@ -618,7 +715,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             <button
                                 className="btn-amber"
                                 onClick={() => requestAction('autopilot')}
-                                disabled={loading || saving || translatingGoal || !prompt.trim() || !goal.trim() || !imageCredential || !reasoningReady}
+                                disabled={loading || saving || translatingGoal || !prompt.trim() || !goal.trim() || !imageCredential || !reasoningReady
+                                    || structuredAutopilot || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
                                 style={{ width: '100%' }}
                             >
                                 {loading ? <Loader2 className="spin" size={20} /> : <Sparkles size={20} />}
@@ -629,7 +727,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         <button
                             className="btn-amber"
                             onClick={() => requestAction('generate')}
-                            disabled={loading || saving || !prompt.trim() || !imageCredential}
+                            disabled={loading || saving || !prompt.trim() || !imageCredential || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
                             style={{ width: '100%' }}
                         >
                             {loading ? <Loader2 className="spin" size={20} /> : <Sparkles size={20} />}
@@ -670,6 +768,10 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             : `${activeReasoningModel.label} needs a ${getProviderLabel(activeReasoningModel.provider)} API key.`} <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>
                     )}
                     {imageModelReferenceWarning && <div key="reference-warning" className="info-message">{imageModelReferenceWarning}</div>}
+                    {localInputError && <div key="local-input-error" role="status" className="info-message">{localInputError}</div>}
+                    {localRoute.status === 'checking' && <div key="local-route-checking" role="status" className="info-message">Checking model runtime…</div>}
+                    {localRouteWarning && <div key="local-route-warning" className="info-message">{localRouteWarning} <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>}
+                    {structuredAutopilot && <div key="structured-autopilot" className="info-message">Use Single Shot to run a JSON prompt. Choose a natural-language prompt mode for Autopilot.</div>}
                     {resultReferenceCapacityMessage && successfulBatchResults.length > 0 && <div key="reference-capacity" className="info-message">{resultReferenceCapacityMessage}</div>}
                     {autopilotNotice && <div key="notice" className="info-message">{autopilotNotice}</div>}</Presence>
                 </section>
@@ -705,6 +807,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                                         requestedParameters,
                                                     })}
                                                 />
+                                                {renderLocalCaption(result)}
                                                 <CostSummaryPanel compact ledger={result.costLedger} />
                                                 </details>
                                                 <div className="result-slot-actions">
@@ -729,10 +832,22 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                                 </div>
                                             </>
                                         ) : (
-                                            <div className="result-slot-error">
-                                                <Sparkles size={28} className="dim-icon" />
-                                                <p>{result.error}</p>
-                                            </div>
+                                            <>
+                                                <div className="result-slot-error">
+                                                    <Sparkles size={28} className="dim-icon" />
+                                                    <p>{result.error}</p>
+                                                </div>
+                                                {result.actualParameters?.localRun && (
+                                                    <details className="batch-result-details">
+                                                        <summary>Generation details</summary>
+                                                        <ActualParametersPanel compact details={buildActualParameterDetails({
+                                                            actualParameters: result.actualParameters,
+                                                            requestedParameters,
+                                                        })} />
+                                                        <LocalImageRunCaption run={result.actualParameters.localRun} />
+                                                    </details>
+                                                )}
+                                            </>
                                         )}
                                     </div>
                                 ))}
@@ -786,6 +901,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                 <details className="result-details">
                                     <summary>Generation details{singleResultActualDetails?.elapsedLabel ? ` · ${singleResultActualDetails.elapsedLabel}` : ''}</summary>
                                     {singleResultActualDetails && <ActualParametersPanel details={singleResultActualDetails} />}
+                                    {singleResultSlot && renderLocalCaption(singleResultSlot)}
                                     <CostSummaryPanel ledger={singleResultSlot?.costLedger} />
                                 </details>
                                 <button className="btn-ghost btn-icon" aria-label="Clear result" title="Clear result" disabled={loading || saving} onClick={() => requestAction('clear')}><X size={18} /></button>
@@ -836,5 +952,14 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         </div>
     );
 };
+
+function getFluxInputError(draft: GenerateDraft): string | null {
+    try {
+        withFluxImageBoxes(draft.localOptions, draft.localFluxBoxes);
+        return null;
+    } catch (error) {
+        return error instanceof Error ? error.message : 'Invalid FLUX bounding boxes.';
+    }
+}
 
 export default GenerateView;

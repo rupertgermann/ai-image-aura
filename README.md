@@ -1,6 +1,6 @@
 # AURA AI
 
-AURA AI is a local-first browser studio for AI image generation and layered editing. Use OpenAI, Google, or your own Qwen Image 2.1 and FLUX.2 klein 4B servers, refine results with Autopilot, and keep an archive with replayable creative history. Run [Autopilot fully locally](#local-autopilot) with a vision model in Ollama or LM Studio and no API key.
+AURA AI is a local-first browser studio for AI image generation and layered editing. Generate with OpenAI, Google, or your own local image server. Refine results with Autopilot and keep an archive with replayable creative history. Pair a local image model with a local vision model to run Autopilot without a hosted API key. [Set up local Autopilot](#local-autopilot)
 
 The app runs in the browser without an application backend or account. API keys, drafts, archive images, layer assets, and lineage history are stored on your device. Generation and AI editing send prompts and image inputs directly to the selected provider or user-run server; Autopilot also sends goals and images to its selected reasoning provider.
 
@@ -37,9 +37,18 @@ The app includes Generate, Archive, Editor, and Settings views. It runs locally 
 |----------|--------------|---------------------|
 | OpenAI | GPT Image 2.6 Flare (`gpt-image-2.6-flare`), GPT Image 2.6 Sunburst (`gpt-image-2.6-sunburst`) | GPT-6.2 Sol (`gpt-6.2-sol`) |
 | Google | Nano Banana Pro (`nano-banana-pro`) | Gemini 2.5 Flash (`gemini-2.5-flash`) |
-| User-run server | Qwen Image 2.1 (`qwen-image-2.1`), FLUX.2 klein 4B (`flux-2-klein-4b`) | A downloaded vision model served by Ollama or LM Studio |
+| User-run server | Routes listed below | A downloaded vision model served by Ollama, LM Studio, or a compatible local server |
 
-Hosted models require your own API keys. Local models require compatible servers configured in Settings. Local inference has no API charge. [Set up local Autopilot](#local-autopilot).
+| Local route | Workflows |
+|----------|--------------|
+| `qwen-image-2.1`, `flux-2-klein-4b` | Generate, reference edits, painted masks, and legacy Archive replay |
+| `z-image-turbo`, `krea-2-turbo` | Text-to-image in Generate and Autopilot |
+| `moss-image-sft` | Text-to-image and structured layout prompts in Generate |
+| `flux-3-image-klein`, `minimax-h3-image` | Generate and reference edits with ordered images. Supply the MiniMax weights during setup. |
+| `ideogram-4.6-dev` | Screened native generation and reference edits. The BF16 and NF4 adapters add Magic Prompt and Snapback. BF16 also supports compatible image LoRAs. |
+| `qwen-image-layered` | Editor decomposition into editable RGBA layers |
+
+Hosted models require your own API keys. Local models require compatible weights and runtime components. Local inference has no API charge. See the local setup guide for hardware, license terms, and real-weight verification status. [Local image server setup](docs/local-image-server.md)
 
 ## Tech Stack
 
@@ -70,17 +79,17 @@ Open the app in your browser and configure the provider for your chosen [model](
 ### Local image server (Qwen Image 2.1 + FLUX.2 klein 4B)
 
 ```bash
-scripts/local-image-server.sh setup   # once: builds sd-server + llama-swap, downloads weights
-scripts/local-image-server.sh serve   # serves both models on http://127.0.0.1:1234
+scripts/local-image-server.sh setup
+scripts/local-image-server.sh serve
 ```
 
-Enter `http://127.0.0.1:1234` in **Settings → Local server (stable-diffusion.cpp)**, save it, and use **Test connection**. Change the port with `SD_PORT` if LM Studio already uses 1234. See [Qwen Image 2.1 local server](#qwen-image-21-local-server) for single-model and manual setup.
+Enter `http://127.0.0.1:1234` in **Settings → Local server**, save it, and select **Test connection**. Bare setup keeps the Qwen and FLUX.2 presets. To add Z-Image-Turbo, run `scripts/local-image-server.sh setup z-image-turbo`. Run `scripts/local-image-server.sh serve z-image-turbo` to start that route alone. Set `SD_PORT` if another application uses port 1234. Set `SD_ORIGINS` when AURA runs on a different browser origin. [Local image server setup, smoke tests, and rollback](docs/local-image-server.md)
 
 ### Qwen Image 2.1 local server
 
-Quick path: `scripts/local-image-server.sh setup`, then `start`, then `test` in a second terminal. The manual steps are below.
+Run `scripts/local-image-server.sh setup turbo`, then `scripts/local-image-server.sh start turbo`. Run `scripts/local-image-server.sh test qwen-image-2.1` in a second terminal. Use `qwen` in place of `turbo` to install and start the base checkpoint.
 
-Build [stable-diffusion.cpp's `sd-server`](https://github.com/leejet/stable-diffusion.cpp/tree/master/examples/server), then download these weights:
+Build `sd-server` at revision `88411ef`, then download the three model components below. [Pinned server build](https://github.com/leejet/stable-diffusion.cpp/tree/88411ef1e0688ff2df1010aeeb5d92b2d8cea2be/examples/server)
 
 1. A Qwen Image 2.1 diffusion GGUF, such as [`qwen_image_2.1-Q4_K.gguf`](https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/tree/main).
 2. The matching [`qwen_image_2.1_vae_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/main/vae). Earlier Qwen Image and Wan VAEs are not interchangeable with it.
@@ -98,7 +107,7 @@ From the stable-diffusion.cpp repository root, adjust the paths and launch the s
   --diffusion-fa --offload-to-cpu -v
 ```
 
-The [Qwen Image 2.1 guide](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/qwen_image_2.1.md) recommends CFG scale 6, Euler sampling, verbose logging, and CPU offloading; the [server guide](https://github.com/leejet/stable-diffusion.cpp/blob/master/examples/server/README.md) documents flash attention and the default address `http://127.0.0.1:1234`. Enter that address in **Settings → Local server (stable-diffusion.cpp)**, save it, and use **Test connection**. AURA sends requests directly to its OpenAI-compatible images API without an API key.
+The Qwen Image 2.1 guide recommends CFG scale 6, Euler sampling, verbose logging, and CPU offloading. Enter `http://127.0.0.1:1234` in **Settings → Local server**, save it, and select **Test connection**. AURA sends requests directly to the OpenAI-compatible images API without an API key. [Pinned Qwen Image 2.1 guide](https://github.com/leejet/stable-diffusion.cpp/blob/88411ef1e0688ff2df1010aeeb5d92b2d8cea2be/docs/qwen_image_2.1.md)
 
 If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap/blob/main/docs/configuration.md), enter the llama-swap URL instead and name the model `qwen-image-2.1` in its config, or add that exact alias. AURA sends `qwen-image-2.1` as the model ID for Qwen image requests.
 
@@ -110,7 +119,7 @@ Use the `sd-server` revision pinned by `scripts/local-image-server.sh` (`88411ef
 
 ### Local Autopilot
 
-1. Save your loopback image server URL in **Settings → Local server (stable-diffusion.cpp)**. For FLUX.2 klein 4B, run `scripts/local-image-server.sh setup klein`, then `SD_PORT=1257 scripts/local-image-server.sh start klein`. Use `http://127.0.0.1:1257` in Settings.
+1. Save your loopback image server URL in **Settings → Local server**. Run `scripts/local-image-server.sh setup z-image-turbo`, then `SD_PORT=1257 scripts/local-image-server.sh serve z-image-turbo` to try a text-only model. Use `http://127.0.0.1:1257` in Settings.
 2. Start Ollama at `http://127.0.0.1:11434` or LM Studio at `http://127.0.0.1:1234`, using different ports for the two servers. Use a downloaded vision model and a loopback reasoning server that accepts requests without an API token. For Ollama, set `OLLAMA_NO_CLOUD=1` and add the AURA origin to `OLLAMA_ORIGINS` if needed. For LM Studio, enable CORS and use a locally loaded model. [Ollama setup](https://docs.ollama.com/faq) · [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings)
 3. In **Settings → Local reasoning (Ollama or LM Studio)**, enter the server URL and select **Test connection**. AURA filters the list to vision models when the server reports model capabilities. Select a model or enter its exact ID manually, then save.
 4. In **Generate → Autopilot**, select a local image model and **Local vision model**. Enter your prompt and run Autopilot. Use **Create starting prompt** if you want the local model to draft the first prompt.
@@ -175,6 +184,8 @@ The Generate view supports:
 - `Qwen Image 2.1` batch size options: `1`, `2`, `3`, `4`
 - `FLUX.2 klein 4B` aspect ratios: `1:1`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9`, `9:16`; resolution options: `1K`, `2K`; batch size options: `1`, `2`, `3`, `4`
 - Style, lighting, and palette modifiers that are merged into the request prompt
+- Verbatim layout JSON for MOSS and structured captions for Ideogram. Ideogram's BF16 and NF4 adapters also support local Magic Prompt.
+- Ordered references for FLUX 3, MiniMax and Ideogram. FLUX 3 expands its prompt with the selected local vision model and saves the caption for replay.
 - Configurable Autopilot iteration limit from `1` to `8` (default `2`, including the first image)
 - Configurable Autopilot satisfaction threshold from `50` to `100`
 - Cost disclosure and confirmation before each Autopilot run, including the selected image and reasoning models
@@ -245,6 +256,7 @@ The Editor view supports:
 - Transform-mask painting with brush and eraser tools and an adjustable brush size for models that support masked edits
 - AURA clips OpenAI and local masked results to the painted area, preserving the pixels outside it. Transparent pixels on the result layer reveal the original layers. Switch the composition's **Soft** filter to **Normal** before applying a painted mask. The saved image's lineage **Load in Editor** action restores the prompt, model, and mask.
 - `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total). Both accept painted masks on a [supported local server](#local-painted-masks).
+- **Decompose into layers** sends the selected raster layer or visible composition to Qwen-Image-Layered. A successful response imports the editable RGBA layers as one undoable change.
 - AI result layers inserted non-destructively above the targeted layer selection
 - Optional visual context reference images for edit guidance through file picker, drag-and-drop, or clipboard paste
 - Unsaved editor drafts persisted per archive image
@@ -263,10 +275,10 @@ The Settings view supports:
 
 - Local OpenAI API key storage in the browser
 - Local Google Gemini API key storage in the browser
-- Local server URL storage and a connection test that lists reported model IDs or explains HTTP and reachability errors
+- Local server URL storage and a connection test that lists model IDs, readiness, runtime details, and reported operations or explains connection errors
 - Local reasoning server URL and model ID storage, with a connection test that discovers available vision models
 - Saved-key status feedback, masked key entry, and removal by clearing and saving the field
-- Immediate model availability once the matching provider key or Local server URL is stored
+- Hosted model availability after its provider key is saved. Local models appear when their configured server reports a ready route.
 - A completion notifications toggle that surfaces a desktop notification when a run finishes while the app is in the background
 - Notification readiness status that reflects unsupported browsers and insecure contexts
 
@@ -299,7 +311,7 @@ The app calls provider APIs directly from the browser.
 - OpenAI Autopilot reasoning uses `POST /v1/responses`
 - Google image generation and editing use Gemini `generateContent`
 - Google Autopilot reasoning uses Gemini `generateContent`
-- Local server generation uses `POST /v1/images/generations`; reference-based generation and Editor AI transforms use `POST /v1/images/edits`; the Settings connection test uses `GET /v1/models`
+- Local servers expose OpenAI-compatible generation and edit endpoints. Native structured requests and Qwen-Image-Layered use `/sdcpp/v1/img_gen` and poll the returned job. Settings discovers models through `/v1/models`.
 - Local image requests send the selected model ID without an Authorization header or hosted-provider key
 - Shared image-model control facts drive UI choices, default values, validation, provider request mapping, reference limits, mask capability, streaming capability, and archive metadata
 - The app requests between one and four images per generation, fanning `Nano Banana Pro` batches out into isolated parallel requests
@@ -307,7 +319,7 @@ The app calls provider APIs directly from the browser.
 - Single-image OpenAI generations can stream partial-image previews when the model supports it
 - Editor AI transforms can include a painted mask for models that support masked edits
 - Image responses are consumed as base64 payloads and converted into browser-safe data URLs for preview and persistence
-- Actual generation parameters contain only values reported by the provider or measured by AURA; local server runs record elapsed time only
+- Actual generation parameters contain values reported by the provider or measured by AURA. New local requests also retain available runtime and weight revisions, resolved seed, and effective caption for replay.
 
 ## Browser E2E test
 

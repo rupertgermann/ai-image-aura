@@ -2,6 +2,7 @@ import { isLayerBlendMode, type ActualImageParameters, type ApiCostLedger, type 
 import { parseLineageMetadata } from '../lineage/lineageMetadata';
 import type { LineageStep } from '../lineage/types';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
+import { parseActualImageParameters } from '../db/actualImageParameters';
 
 export const ARCHIVE_MANIFEST_FILE = 'archive-manifest.json';
 export const LINEAGE_MANIFEST_FILE = 'lineage-manifest.json';
@@ -125,7 +126,7 @@ function parseArchiveManifestImage(value: unknown): ArchiveManifestImage {
         style: optionalString(value.style),
         lighting: optionalString(value.lighting),
         palette: optionalString(value.palette),
-        actualParameters: optionalActualParameters(value.actualParameters),
+        actualParameters: parseActualImageParameters(value.actualParameters),
         costLedger: sanitizeApiCostLedger(value.costLedger),
         imageFileName: optionalString(value.imageFileName),
         references: Array.isArray(value.references) ? value.references.map(parseArchiveManifestReference) : [],
@@ -294,21 +295,6 @@ function optionalNumber(value: unknown) {
 
 function optionalBoolean(value: unknown) {
     return typeof value === 'boolean' ? value : undefined;
-}
-
-function optionalActualParameters(value: unknown): ActualImageParameters | undefined {
-    if (!isRecord(value)) {
-        return undefined;
-    }
-
-    const actualParameters: ActualImageParameters = {
-        ...(typeof value.revisedPrompt === 'string' ? { revisedPrompt: value.revisedPrompt } : {}),
-        ...(typeof value.size === 'string' ? { size: value.size } : {}),
-        ...(typeof value.quality === 'string' ? { quality: value.quality } : {}),
-        ...(typeof value.elapsedMs === 'number' && Number.isFinite(value.elapsedMs) ? { elapsedMs: value.elapsedMs } : {}),
-    };
-
-    return Object.keys(actualParameters).length > 0 ? actualParameters : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

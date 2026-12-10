@@ -4,7 +4,7 @@ import { createGoalPromptTranslator } from './GoalPromptTranslator';
 import { resolveReasoningClient, type ReasoningClient } from './ReasoningClient';
 import { createLocalReasoningClient } from './LocalReasoningClient';
 import { normalizeLoopbackServerUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from './localReasoningConfig';
-import { getProviderLabel, LOCAL_PROVIDER, OPENAI_RESPONSES_MODEL, resolveImageModelConfig, resolveReasoningModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { getProviderLabel, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, OPENAI_RESPONSES_MODEL, resolveImageModelConfig, resolveReasoningModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import type { LineageStore } from '../lineage/LineageStore';
 import type { ActualImageParameters, ApiCostLedger } from '../db/types';
 import type { GenerateImageInput, GenerateImageSettings } from '../image-workflow/ImageWorkflow';
@@ -12,6 +12,7 @@ import { imageWorkflow } from '../image-workflow/ImageWorkflow';
 import { buildAutopilotLineageMetadata } from '../lineage/autopilotLineageMetadata';
 import { buildImageModelGenerateReferenceRunPlan } from '../image-models/ImageModelControls';
 import { mergeApiCostLedgers } from '../costs/apiCost';
+import { withLocalImageRun } from '../db/actualImageParameters';
 
 export const DEFAULT_AUTOPILOT_MAX_ITERATIONS = 2;
 export const MAX_AUTOPILOT_ITERATIONS = 8;
@@ -85,7 +86,9 @@ class DefaultAutopilotSession implements AutopilotSession {
 
     constructor(input: CreateAutopilotSessionInput, deps: AutopilotReasoningDeps) {
         this.input = input;
-        this.reasoning = resolveAutopilotReasoning(input, deps);
+        this.reasoning = resolveAutopilotReasoning(isNewLocalImageModelSlug(input.settings.model)
+            ? { ...input, reasoningModel: LOCAL_REASONING_MODEL }
+            : input, deps);
         if (this.reasoning.client.provider === LOCAL_PROVIDER
             && resolveImageModelConfig(input.settings.model).provider === LOCAL_PROVIDER
             && !normalizeLoopbackServerUrl(input.imageCredential)) {
@@ -107,9 +110,14 @@ class DefaultAutopilotSession implements AutopilotSession {
         const iterations: AutopilotIteration[] = [];
         const runId = this.input.makeRunId?.() ?? crypto.randomUUID();
         const runSettings = snapshotAutopilotSettings(this.input.settings);
-        runSettings.referenceImages = buildImageModelGenerateReferenceRunPlan(runSettings.model, runSettings.referenceImages).providerReferenceImages.slice();
         let references: string[];
         try {
+            const referencePlan = buildImageModelGenerateReferenceRunPlan(runSettings.model, runSettings.referenceImages);
+            if (referencePlan.referenceLimitError) throw new Error(referencePlan.referenceLimitError);
+            if (isNewLocalImageModelSlug(runSettings.model) && runSettings.localOptions?.promptMode === 'json') {
+                throw new Error('Use Single Shot to run a JSON prompt. Choose a natural-language prompt mode for Autopilot.');
+            }
+            runSettings.referenceImages = referencePlan.providerReferenceImages.slice();
             references = this.input.references?.slice() ?? await imageWorkflow.serializeReferences(runSettings.referenceImages);
         } catch (error) {
             const normalizedError = error instanceof Error ? error : new Error('Could not retain Autopilot references');
@@ -128,6 +136,7 @@ class DefaultAutopilotSession implements AutopilotSession {
 
             try {
                 const iterationSettings = snapshotAutopilotSettings(runSettings);
+                if (iterationNumber > 1 && iterationSettings.localReplay) iterationSettings.localReplay = undefined;
                 const generatedImage = await generate({
                     ...iterationSettings,
                     credential: this.input.imageCredential,
@@ -322,7 +331,7 @@ async function generateSingleImage(input: GenerateImageInput): Promise<Autopilot
 
     return {
         imageDataUrl: result.imageUrl,
-        actualParameters: result.actualParameters,
+        actualParameters: withLocalImageRun(result.actualParameters, result.localRun),
         costLedger: result.costLedger,
     };
 }
@@ -333,5 +342,7 @@ function snapshotAutopilotSettings(
     const snapshot = { ...settings };
     snapshot.controls = { ...settings.controls };
     snapshot.referenceImages = settings.referenceImages.slice();
+    if (settings.localOptions) snapshot.localOptions = structuredClone(settings.localOptions);
+    if (settings.localReplay) snapshot.localReplay = { ...settings.localReplay };
     return snapshot;
 }

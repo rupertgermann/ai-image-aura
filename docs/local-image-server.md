@@ -1,0 +1,132 @@
+# Run AURA's local image server
+
+Run `scripts/local-image-server.sh` from the AURA checkout. You need Bash, Git, CMake, a C++ toolchain, curl, and Python 3.9 or later. On macOS, install the Xcode command line tools for the Metal build. The launcher defaults to Metal on macOS, CUDA when `nvcc` is present, and CPU elsewhere. Use `BACKEND=vulkan` or `BACKEND=cpu` to select a different installed toolchain.
+
+## Install and connect
+
+```sh
+scripts/local-image-server.sh setup
+scripts/local-image-server.sh serve
+```
+
+Bare `setup` prepares Qwen Image 2.1 base, Qwen Image 2.1 Turbo, and FLUX.2 klein 4B. Bare `serve` lists the installed routes that have the expected binary and complete weights. It prefers Qwen Turbo when both Qwen checkpoints are installed. Set `QWEN_VARIANT=qwen` before `serve` to use the base checkpoint. Both checkpoints use the model ID `qwen-image-2.1`.
+
+1. Open AURA and go to **Settings → Local server**.
+2. Enter `http://127.0.0.1:1234`, choose **Save**, and select **Test connection**.
+3. Check that the model you want appears in the list. Select the model in **Generate** for a text request or in **Editor** for a supported image operation.
+
+Add a preset by name when you need it. You can install or serve any subset, including a single route.
+
+```sh
+scripts/local-image-server.sh setup z-image-turbo
+scripts/local-image-server.sh serve z-image-turbo
+```
+
+For direct execution without llama-swap, run `scripts/local-image-server.sh start z-image-turbo`. Both modes expose the configured model ID in `GET /v1/models`. With `serve`, llama-swap starts inference on the first request for a model and unloads the previous model when it switches. Settings can read the installed route and reported revisions before a load.
+
+`SD_HOME` defaults to `~/sd-cpp`. Set `SD_HOME`, `SD_PORT`, and `SD_ORIGINS` on both terminals when you use a separate install, port, or browser origin. The public listener defaults to loopback. `SD_ORIGINS` accepts a comma-separated list of exact browser origins and defaults to `http://localhost:5173,http://127.0.0.1:5173`.
+
+```sh
+export SD_HOME=/path/to/local-image-models
+export SD_PORT=12620
+export SD_ORIGINS=http://127.0.0.1:5183
+scripts/local-image-server.sh setup qwen-image-layered
+scripts/local-image-server.sh serve qwen-image-layered
+```
+
+For a different AURA origin, copy the scheme, host, and port from the browser address bar and omit the path. Set `SD_ORIGINS` before launching the server. Command-line clients on the loopback address work without an `Origin` header. The launcher starts its backends on separate loopback ports. Point AURA at the launcher port so it uses the configured origins and model IDs.
+
+## Choose a preset
+
+The sizes in the table are decimal GB for the named model and its companion files. A shared file counts once per installation. The existing Qwen and FLUX.2 install takes about 26 GB with the default quantizations. Disk size and peak CPU or GPU memory differ. Choose a system with additional memory for the encoder, image dimensions, and reference count you need. The Metal verification machine is a MacBook Pro with M2 Max and 96 GB of unified memory on macOS Sonoma 14.8.9. Minimum hardware for the new routes remains unmeasured.
+
+| Preset and model ID | AURA operations | Diffusion checkpoint and companion files | Download |
+| --- | --- | --- | --- |
+| `qwen`, `turbo` → `qwen-image-2.1` | Generate, ordered references, painted edits, RGBA | `qwen_image_2.1-Q4_K.gguf` or `qwen_image_2.1_turbo_Q8_0.gguf`, `qwen_image_2.1_vae_bf16.safetensors`, `Qwen3VL-8B-Instruct-Q4_K_M.gguf`, `mmproj-Qwen3VL-8B-Instruct-F16.gguf` | 11.1 GB base or 14.5 GB Turbo |
+| `klein` → `flux-2-klein-4b` | Generate, ordered references, painted edits, Archive replay | `flux-2-klein-4b-Q8_0.gguf`, `Qwen3-4B-Q4_K_M.gguf`, `flux2-vae.safetensors` | 7.1 GB |
+| `z-image-turbo` | Generate and Autopilot from text | `z_image_turbo-Q4_K.gguf`, `Qwen3-4B-Instruct-2507-Q4_K_M.gguf`, `flux1-vae.safetensors` | 6.7 GB |
+| `krea-2-turbo` | Generate and Autopilot from text | `Krea-2-Turbo-Q4_K_M.gguf`, `Qwen3VL-4B-Instruct-Q4_K_M.gguf`, `wan_2.1_vae.safetensors` | 10.0 GB |
+| `moss-image-sft` | Generate from text or layout JSON, Autopilot from text | `MOSS-Image-SFT-Q4_K.gguf`, `Qwen3.5-9B-Q4_K_M.gguf`, `moss-qwen35-tokenizer.json`, `flux2-vae.safetensors` | 9.4 GB |
+| `flux-3-image-klein` | Generate, Autopilot and Editor with ordered references | `flux-3-image-klein.safetensors`, `Qwen3VL-4B-Instruct-Q4_K_M.gguf`, `flux2-vae.safetensors` | 13.9 GB |
+| `minimax-h3-image` | Generate, Autopilot and Editor with ordered references | `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` with vision weights, `minimax_h3_image_vae_fp16.safetensors` | 49.3 GB |
+| `qwen-image-layered` | Editor decomposition with editable RGBA outputs | `qwen-image-layered-Q4_K_M.gguf`, `qwen_image_layered_vae.safetensors`, `Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf` | 17.8 GB |
+| `ideogram-4.6-dev` | Local screened native generation and reference edits | `ideogram_4.6_int8_convrot.safetensors`, `Qwen3VL-8B-Instruct-Q4_K_M.gguf`, `flux2-vae.safetensors`, local screeners | 18.3 GB |
+| `ideogram-bf16`, `ideogram-nf4` → `ideogram-4.6-dev` | Screened generation, reference edits, Magic Prompt, and Snapback. BF16 also supports image LoRAs. | Publisher BF16 or NF4 snapshot with Magic Prompt and the adapter's local screening models | 41.3 GB BF16 or 17.6 GB NF4 |
+
+Z-Image-Turbo, MOSS-Image-SFT, and Qwen-Image-Layered publish under Apache 2.0. `setup` can fetch their weights and companion files without sign-in. [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) · [MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT) · [Qwen-Image-Layered](https://huggingface.co/Qwen/Qwen-Image-Layered)
+
+### Install Krea, FLUX 3, or MiniMax weights
+
+Create the `models` directory in your chosen `SD_HOME`, or use `~/sd-cpp/models` with the default install. Copy or link the named authorized checkpoint there before running `setup` for that preset. The launcher checks complete file sizes. Use the exact source revision below. `hf auth login` and `hf download` run in your terminal if Hugging Face requires sign-in. Keep the token in Hugging Face's local credential store.
+
+- **Krea 2 Turbo.** Review the gated upstream model terms and obtain `TURBO/Krea-2-Turbo-Q4_K_M.gguf` from the revision `9721c3e` of the quantized checkpoint. Copy it to `Krea-2-Turbo-Q4_K_M.gguf` under the models directory. The Community License covers commercial use below its revenue threshold and sets conditions for distribution and content filtering. For single-user local use, review the prompt before each run and the generated image before you save or share it. For automated use, set up appropriate filtering for the deployment. Validate your filtering before serving the route to others. [Publisher access](https://huggingface.co/krea/Krea-2-Turbo) · [Q4_K_M file](https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f/TURBO) · [Community License, sections 2–4](https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/assets/hf_samples/LICENSE.pdf)
+- **FLUX 3 Image Klein.** Accept the FLUX Kommunity License for the distilled checkpoint. Download `model.safetensors` from `3b767ff9b5261d71645e2ec49d87d298d955238d` and place it in the models directory as `flux-3-image-klein.safetensors`. `setup flux-3-image-klein` reuses the FLUX.2 VAE if present. Select a local vision model in AURA to expand prompts and ordered references for FLUX 3 without a hosted service. [Publisher access and license](https://huggingface.co/black-forest-labs/flux-3-image-klein) · [Prompt upsampling](https://github.com/black-forest-labs/flux-3-image-klein/blob/bfc8889a4497f846416f253a3972a1941ac698b9/README.md#prompt-upsampling)
+- **MiniMax-H3-Image.** Supply `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors`, and `minimax_h3_image_vae_fp16.safetensors` from revision `bacff39` of the Comfy-Org checkpoint. Licensing and deployment decisions are tracked in #227. [Weight files](https://huggingface.co/Comfy-Org/MiniMax-H3-Image/tree/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2) · [Issue #227](https://github.com/rupertgermann/ai-image-aura/issues/227)
+
+### Install a screened Ideogram runtime
+
+Use the model agreement for the selected snapshot. For the native route, obtain `diffusion_models/ideogram_4.6_int8_convrot.safetensors` from revision `d93b247` and place it in the models directory. Run `setup ideogram-4.6-dev` to install the pinned Metal or other native build and the adapter's local Python environment. The adapter checks text, references, and outputs with local screeners. It uses a private authenticated connection to the native backend. [Native checkpoint](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/d93b2476272e07ca999f8931ed950b7d8691c2ac) · [Weight agreement](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) · [Screening requirements](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/docs/safety.md#inference-time-filters)
+
+For the adapter, install Python 3.12 and run one of these explicit setup commands. Setup uses your local Hugging Face sign-in for gated weight snapshots. `IDEOGRAM_CACHE` defaults to `$SD_HOME/ideogram` and stores the Python environment, snapshots, and screening weights. Use the CUDA or ROCm PyTorch wheel index for the NF4 setup on compatible hardware. [BF16 snapshot](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) · [NF4 snapshot and hardware](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4#model-zoo)
+
+```sh
+scripts/local-image-server.sh setup ideogram-bf16
+scripts/local-image-server.sh serve ideogram-bf16
+```
+
+```sh
+scripts/local-image-server.sh setup ideogram-nf4
+scripts/local-image-server.sh serve ideogram-nf4
+```
+
+Select one Ideogram runtime per launcher. Bare `serve` prefers native, then BF16, then NF4. Settings shows the runtime and available operations. Verify the adapter's readiness under `/upstream/ideogram-4.6-dev/aura/v1/capabilities` with llama-swap, or `/aura/v1/capabilities` with `start`. Native serves plain text and JSON with reference edits. Switch to a ready BF16 or NF4 adapter for Magic Prompt and Snapback. Select BF16 for user image LoRAs. [Native sampler and limits](https://github.com/leejet/stable-diffusion.cpp/blob/1f843098c1f25f432846aa7e4fc11011b53ff51c/docs/models/ideogram4.md)
+
+To install a compatible image LoRA for BF16, place `<name>.safetensors` in `$IDEOGRAM_CACHE/adapters/`. Select the adapter and strength in the model controls. For an adapter trained with caption dropout, add a same-stem `<name>.json` beside the weights with `{"captionDropout":true}`. AURA can then send the adapter's guidance scale and negative prompt. [Ideogram image LoRA examples](https://github.com/ideogram-oss/ideogram4.6/tree/8d4685de27e2ba222dee8c757842c923f4cbb67d/examples/lora_training)
+
+## Verify generation and editing
+
+Run the smoke command from a second terminal with the same `SD_PORT` and `SD_ORIGINS`. The command verifies the route, checks a configured browser preflight, and leaves request JSON and PNGs in the printed temporary directory.
+
+```sh
+NO_OPEN=1 scripts/local-image-server.sh test qwen-image-2.1
+NO_OPEN=1 scripts/local-image-server.sh test flux-2-klein-4b
+NO_OPEN=1 scripts/local-image-server.sh test z-image-turbo
+NO_OPEN=1 scripts/local-image-server.sh test qwen-image-layered
+```
+
+Z-Image uses a 1024 × 1024 bilingual sign prompt. Krea uses a text-only style prompt. MOSS generates from plain text and two layouts with the text and object positions reversed. Qwen checks transparency and a reference edit. FLUX 3, MiniMax and Ideogram also submit an edit with two ordered references. The Qwen-Image-Layered smoke sends a non-square source to `/sdcpp/v1/img_gen`, polls the returned job on the same route, and verifies three ordered PNGs. The first is a reconstruction. The next two are the editable RGBA layers.
+
+For a dry connection check, `curl -fsS http://127.0.0.1:1234/v1/models` lists the configured models. `serve` exposes native async and capability routes under `/upstream/<model-id>/`. `start` exposes those routes at the server root. For a live browser check, generate the same fixture in AURA, save it to **Archive**, and reopen it. For Qwen-Image-Layered, use **Editor → Decompose into layers** and verify that the foreground moves independently and the new layers survive save and reopen.
+
+After setup, keep the image and vision servers on loopback. A local Autopilot run uses the selected local vision server for prompt creation and evaluation. FLUX 3 prompt expansion also uses the selected local vision server. Run the application and both backends with outbound access blocked to verify your installation offline.
+
+### Real-weight verification
+
+| Route | Checks on M2 Max, macOS 14.8.9 |
+| --- | --- |
+| Qwen Image 2.1 Turbo | Managed llama-swap discovery, native capabilities, and a 256 × 256 generation through `88411ef` with the original Turbo sampler. Editor painted-mask edits and Archive replay preserved the unpainted pixels. |
+| FLUX.2 klein 4B | A 256 × 256 generation and reference edit through direct `start klein` with outbound access blocked. Direct capabilities and one-model llama-swap discovery also passed. Editor painted-mask edits and Archive replay preserved the unpainted pixels. |
+| Z-Image-Turbo | A 1024 × 1024 sign read `GARDEN` and `花园` through llama-swap and Metal `88411ef` with outbound access blocked. The cold request took 139 seconds. The browser test generated and replayed a byte-identical PNG, then completed a local Autopilot run. [#226](https://github.com/rupertgermann/ai-image-aura/issues/226) |
+| MOSS-Image-SFT | Offline AURA Single Shot, Archive reopen, and one Autopilot iteration with local vision evaluation passed. The two 1152 × 864 image requests took 225.4 and 226.1 seconds. Two seed-42 640 × 448 native layout requests on Metal `1f84309` took 69.3 and 62.8 seconds. RADTAG was readable in both and the bicycle moved from right to left when the boxes were mirrored. The mirrored lettering spanned the canvas. Right-hand text-box placement remains open. [#228](https://github.com/rupertgermann/ai-image-aura/issues/228) |
+| Qwen-Image-Layered | The native preset and async smoke command are ready. The RGBA VAE downloaded. The diffusion checkpoint and text encoder still need complete downloads for real-image verification. [#229](https://github.com/rupertgermann/ai-image-aura/issues/229) |
+| Krea 2 Turbo and FLUX 3 Image Klein | Real image output, including Krea filtering and FLUX 3 reference layouts, requires an authorized checkpoint. [#225](https://github.com/rupertgermann/ai-image-aura/issues/225) · [#224](https://github.com/rupertgermann/ai-image-aura/issues/224) |
+| Ideogram 4.6 dev | The newer Metal build passed Settings connectivity. Ten loopback HTTP fixture checks passed. The pinned Qwen3Guard and LlavaGuard models returned allow and reject decisions in local probes. Real inference with authorized Ideogram weights remains open, including BF16 on Apple Silicon and NF4 on CUDA or ROCm. [#220](https://github.com/rupertgermann/ai-image-aura/issues/220) |
+| MiniMax-H3-Image | Real-weight checks are tracked in #227. [#227](https://github.com/rupertgermann/ai-image-aura/issues/227) |
+
+## Update or roll back
+
+The launcher uses `88411ef` for Qwen Image 2.1, FLUX.2, Z-Image, Krea, and Qwen-Image-Layered. Qwen Turbo uses that revision's flow schedule and its existing `max_shift` setting. FLUX 3, MOSS, MiniMax and native Ideogram use `1f84309`. Build the newer revision from source if you run macOS Sonoma. The published arm64 binary required macOS 26 on the Sonoma verification machine. [Legacy source](https://github.com/leejet/stable-diffusion.cpp/tree/88411ef1e0688ff2df1010aeeb5d92b2d8cea2be) · [Newer release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1218-1f84309)
+
+New builds go under `$SD_HOME/builds/<revision>/<backend>/`. `setup` can also reuse an existing matching build under `$SD_HOME/stable-diffusion.cpp/build/`. Downloads use `$SD_HOME/models/.cache/<revision>/` and can reuse complete named files from `$SD_HOME/models/`. The same FLUX.2 VAE can serve FLUX.2, FLUX 3, MOSS, and native Ideogram. Krea and FLUX 3 share the Qwen3-VL-4B encoder. Native Ideogram can reuse the Qwen3-VL-8B encoder used by Qwen Image 2.1.
+
+If a download stops, rerun the same `setup` command to resume its `.part` file. Each file gets up to five transfer attempts. An attempt times out if the connection takes more than 20 seconds to start or the download stays below 32 KiB/s for 45 seconds.
+
+Stop the launcher with Ctrl-C before changing the active routes. For a legacy-only rollback, restart with the legacy presets.
+
+```sh
+scripts/local-image-server.sh serve turbo klein
+```
+
+Use the same Local server URL in Settings and test the connection again. An archive entry with model ID `flux-2-klein-4b` continues to use that route. To test a different build, give `SD_CPP_REF` for the older group or `SD_CPP_NEW_REF` for the newer group a full commit SHA. Use the same variable for `setup` and `serve`. Restore the pinned selection by unsetting the override. `REBUILD=1` rebuilds the selected revision and backend before replacing its cached binary.
+
+`QUANT` selects the Qwen base diffusion GGUF and defaults to `Q4_K`. `TE_QUANT` selects the Qwen3-VL-8B encoder GGUF and defaults to `Q4_K_M`. Set the same values during setup and serving. `STEPS` overrides sampling steps, `OFFLOAD=1` requests CPU offload, `FA=0` skips the explicit diffusion flash-attention flag, and `VERBOSE=1` enables server logs.

@@ -14,6 +14,7 @@ import { lineageStore } from '../lineage/LineageStore';
 import { createLineageNavigator } from '../lineage/LineageNavigator';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { browserCompletionNotificationPort, type CompletionNotificationReadiness } from './CompletionNotificationPort';
+import { useLocalImageModels } from './useLocalImageModels';
 
 export function useAppController() {
     const {
@@ -31,6 +32,7 @@ export function useAppController() {
         updateLocalReasoning,
         updateCompletionNotificationsEnabled,
     } = useAppPreferences();
+    const { models: localImageModels, refresh: testLocalImageConnection } = useLocalImageModels(getCredential('local'));
     const { toasts, addToast, removeToast, notifyError } = useAppNotifications();
     const handleArchiveError = useCallback((error: Error, operation: 'load' | 'save' | 'delete') => {
         notifyError(error, `Archive ${operation} failed`);
@@ -285,10 +287,12 @@ export function useAppController() {
         replayEditorFromLineageStep,
         forkFromLineageStep,
         generateViewProps: {
+            isActive: currentView === 'generate',
             onBusyChange: setGenerateBusy,
             onOpenSettings: () => changeView('settings'),
             getProviderCredential: getCredential,
             localReasoning,
+            localImageModels,
             onSaveImage: saveImage,
             completionNotificationsEnabled,
             completionNotificationPort: browserCompletionNotificationPort,
@@ -323,6 +327,8 @@ export function useAppController() {
             image: editingImage,
             replay: editorReplay,
             getProviderCredential: getCredential,
+            localImageModels,
+            localReasoning,
             onSave: handleSaveEditedImage,
         },
         settingsViewProps: {
@@ -331,6 +337,7 @@ export function useAppController() {
             googleApiKey,
             localServerUrl,
             localReasoning,
+            testLocalImageConnection,
             completionNotificationsEnabled,
             completionNotificationReadiness,
             onApiKeyChange: updateApiKey,

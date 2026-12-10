@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ArchiveImage, ArchiveLayerBlendMode } from '../db/types';
 import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
-import { useReferenceImageCollection } from '../references/useReferenceImageCollection';
+import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
 import { fileToDataURL } from '../utils/file';
 import {
     addUploadedLayer,
@@ -58,7 +58,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
                 restoreDraft(null);
             }
         });
-        return () => { cancelled = true; sessionRevision.current += 1; };
+        return () => { cancelled = true; sessionRevision.current += 1; latestDraft.current = null; };
     }, [sessionKey]);
     const persistDraft = useCallback((next: EditorDraft) => {
         void saveEditorDraft(sessionKey, next).then(() => setDraftError(null)).catch(() => {
@@ -91,6 +91,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         });
         if (adjustmentGesture.current !== 'active') persistDraft(nextDraft);
     }, [draftLoading, persistDraft]);
+    const isCurrentDraft = useCallback((expected: EditorDraft) => latestDraft.current === expected, []);
 
     const updateAdjustments = (patch: Partial<EditorAdjustments>) => {
         if (!draft || !canEditEffects) {
@@ -269,6 +270,18 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
 
         commitDraft({ ...draft, references: draft.references.filter((_, currentIndex) => currentIndex !== index) });
     }, [commitDraft, draft]);
+    const moveReference = useCallback((from: number, to: number) => {
+        const current = latestDraft.current;
+        if (!current) return;
+        const references = moveAt(current.references, from, to);
+        if (references !== current.references) commitDraft({ ...current, references });
+    }, [commitDraft]);
+    const restoreReferences = useCallback((references: string[]) => {
+        const current = latestDraft.current;
+        if (current && !equalReferences(current.references, references)) {
+            commitDraft({ ...current, references }, false);
+        }
+    }, [commitDraft]);
 
     const selectLayers = useCallback((selectedLayerIds: string[]) => {
         if (!draft) {
@@ -308,6 +321,8 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         referencePreviews: referenceCollection.previews,
         addReferenceFiles,
         removeReferenceAt,
+        moveReference,
+        restoreReferences,
         addLayerFiles,
         selectLayer,
         selectLayers,
@@ -350,6 +365,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             mutateLayerStack(nextLayerStack);
         },
         commitDraft,
+        isCurrentDraft,
         undo,
         redo,
         canUndo: !!history?.past.length,
@@ -358,6 +374,10 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         revertDraft,
         resetAdjustments: () => updateAdjustments(DEFAULT_ADJUSTMENTS),
     };
+}
+
+export function equalReferences(first: readonly string[], second: readonly string[]) {
+    return first.length === second.length && first.every((reference, index) => reference === second[index]);
 }
 
 function readImageSize(source: string): Promise<{ width: number; height: number } | undefined> {

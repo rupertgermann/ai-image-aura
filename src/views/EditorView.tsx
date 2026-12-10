@@ -1,22 +1,41 @@
 import Modal from '../components/Modal';
 import Presence from '../components/Presence';
+import ReferenceImageModal from '../components/ReferenceImageModal';
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Undo2, Redo2, Save, MoveHorizontal, Sliders, Palette, Sparkles, Loader2, X, Upload, Copy, Layers, RotateCcw, ChevronDown, ChevronRight, Paintbrush, Eraser } from 'lucide-react';
-import type { ArchiveImage } from '../db/types';
+import { Undo2, Redo2, Save, MoveHorizontal, Sliders, Palette, Sparkles, Loader2, X, Upload, Copy, Layers, RotateCcw, ChevronDown, ChevronLeft, ChevronRight, Paintbrush, Eraser } from 'lucide-react';
+import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { EditorCanvas } from '../editor/EditorCanvas';
 import { LayerPanel } from '../editor/LayerPanel';
 import { resolveEditorShortcut } from '../editor/shortcuts';
 import { useEditorController } from '../editor/useEditorController';
 import type { EditorSaveContext } from '../archive/saveArchiveImage';
-import { LOCAL_PROVIDER, getProviderLabel, isImageModelSlug, resolveImageModelConfig, sanitizeImageModel, type ImageModelSlug, type Provider } from '../utils/openaiModels';
-import { getImageModelUiChoices, imageModelSupportsTransformMask } from '../image-models/ImageModelControls';
+import {
+    IDEOGRAM_4_6_DEV_IMAGE_MODEL,
+    LOCAL_PROVIDER,
+    QWEN_IMAGE_LAYERED_IMAGE_MODEL,
+    getProviderLabel,
+    isImageModelSlug,
+    isNewLocalImageModelSlug,
+    resolveImageModelConfig,
+    sanitizeImageModel,
+    type ImageModelSlug,
+    type Provider,
+} from '../utils/openaiModels';
+import { getImageModelUiChoices, imageModelSupportsEdit, imageModelSupportsTransformMask } from '../image-models/ImageModelControls';
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { getAiTransformReferenceWarning, renderAiTransformEditInput } from '../editor/aiTransform';
 import { classifyTransformMaskCoverage } from '../editor/transformMask';
-import { hasAdjustments, planAiTransformTarget, type EditorDraft } from '../editor/layers';
-import type { EffectTarget } from '../editor/useEditorSession';
+import { hasAdjustments, planAiTransformTarget, type EditorAdjustments, type EditorDraft } from '../editor/layers';
+import { equalReferences, type EffectTarget } from '../editor/useEditorSession';
+import { planLayerDecompositionTarget, type DecompositionTarget } from '../editor/layerDecomposition';
+import { QWEN_LAYER_COUNTS } from '../image-workflow/ImageWorkflow';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
+import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import type { LocalImageOptions } from '../local-images/LocalImageRun';
+import { LocalImageRunCaption, LocalImageRunControls } from '../generate-session/LocalImageRunControls';
 
 const FILTER_OPTIONS = {
     'none': 'Normal',
@@ -32,8 +51,17 @@ interface EditorViewProps {
     onOpenSettings: () => void;
     image: ArchiveImage | null;
     replay?: EditorReplay | null;
+    localImageModels?: readonly LocalImageModelRoute[];
+    localReasoning?: LocalReasoningConfig | null;
     getProviderCredential: (provider: Provider) => string | null;
     onSave: (updatedUrl: string, context: EditorSaveContext) => void;
+}
+
+interface LoadedLocalReplay {
+    request: EditorReplay;
+    layerStack: ArchiveLayerStack;
+    adjustments: EditorAdjustments;
+    targetKey: string | null;
 }
 
 function getMaskTargetKey(imageId: string | undefined, draft: EditorDraft | null) {
@@ -48,7 +76,9 @@ function getMaskTargetKey(imageId: string | undefined, draft: EditorDraft | null
     ]);
 }
 
-const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, replay, getProviderCredential, onSave, onOpenArchive, onOpenSettings }) => {
+const EditorView: React.FC<EditorViewProps> = ({
+    isActive, onBusyChange, image, replay, getProviderCredential, localImageModels, localReasoning, onSave, onOpenArchive, onOpenSettings,
+}) => {
     const defaultModel = replay?.model ?? sanitizeImageModel(image?.model);
     const [aiEditModel, setAiEditModel] = useState<ImageModelSlug>(defaultModel);
     const [adjustmentsOpen, setAdjustmentsOpen] = useLocalStorage('editor_adjustments_open', true);
@@ -62,15 +92,45 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const [maskBrushSize, setMaskBrushSize] = useState(32);
     const [transformMaskFile, setTransformMaskFile] = useState<File | null>(null);
     const [requiresReplayMask, setRequiresReplayMask] = useState(Boolean(replay?.mask));
+    const [localReplayDraft, setLocalReplayDraft] = useState<LoadedLocalReplay>();
+    const [localOptions, setLocalOptions] = useState(replay?.localOptions);
+    const [fluxBoxesText, setFluxBoxesText] = useState<string>();
+    const [viewingReferenceIndex, setViewingReferenceIndex] = useState<number | null>(null);
+    const [decompositionOpen, setDecompositionOpen] = useState(false);
+    const [decompositionTarget, setDecompositionTarget] = useState<DecompositionTarget>('composition');
+    const [layerCount, setLayerCount] = useState<number>(3);
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const maskTargetKeyRef = useRef<string | null>(null);
     const maskOperationRef = useRef(0);
     const paintingMaskRef = useRef(false);
     const activeModel = resolveImageModelConfig(aiEditModel);
     const imageCredential = getProviderCredential(activeModel.provider);
-    const supportsTransformMask = imageModelSupportsTransformMask(aiEditModel);
+    const localCredential = getProviderCredential(LOCAL_PROVIDER);
+    const isNewLocalModel = isNewLocalImageModelSlug(aiEditModel);
+    const editRoute = useLocalImageModelRoute({
+        credential: imageCredential, model: aiEditModel, active: isActive && !!image && isNewLocalModel && activeModel.capabilities.edits,
+    });
+    const activeLocalRoute = editRoute.status === 'resolved' && editRoute.route.ready !== false ? editRoute.route : undefined;
+    const supportsTransformMask = isNewLocalModel
+        ? activeLocalRoute?.features.transformMask === true
+        : imageModelSupportsTransformMask(aiEditModel);
+    const canRunTransform = activeModel.capabilities.edits && (!isNewLocalModel || activeLocalRoute?.features.edits === true);
+    const editRouteWarning = editRoute.status === 'error' ? editRoute.message
+        : editRoute.status === 'resolved' && !canRunTransform
+            ? editRoute.route.reason ?? `${activeModel.label} cannot edit on the configured local image server.`
+            : !activeModel.capabilities.edits ? `${activeModel.label} does not support AI transforms. Choose an editing model.` : null;
+    const editModelChoices = getImageModelUiChoices().filter(({ slug }) => imageModelSupportsEdit(slug)
+        && (!isNewLocalImageModelSlug(slug) || localImageModels?.some((route) =>
+            route.id === slug && route.ready !== false && route.features.edits)));
+    const layeredCatalogRoute = localImageModels?.find(({ id }) => id === QWEN_IMAGE_LAYERED_IMAGE_MODEL);
+    const layeredRouteState = useLocalImageModelRoute({
+        credential: localCredential, model: QWEN_IMAGE_LAYERED_IMAGE_MODEL, active: isActive && decompositionOpen && !!layeredCatalogRoute,
+    });
+    const layeredRoute = layeredRouteState.status === 'resolved' ? layeredRouteState.route : undefined;
     const waitingForReplayMask = requiresReplayMask && (!supportsTransformMask || !transformMaskFile);
-    const maskStatus = maskError ?? (waitingForReplayMask ? 'Paint a mask or choose to continue without one.' : null);
+    const unsupportedPaintedMask = !!transformMaskFile && !supportsTransformMask;
+    const maskStatus = maskError ?? (waitingForReplayMask ? 'Paint a mask or choose to continue without one.'
+        : unsupportedPaintedMask && editRoute.status !== 'checking' ? 'Choose a runtime with verified painted masks or clear this mask.' : null);
     const {
         draftLoading,
         importing,
@@ -93,6 +153,8 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         referencePreviews,
         addReferenceFiles,
         removeReferenceAt,
+        moveReference,
+        restoreReferences,
         addLayerFiles,
         selectLayer,
         selectLayers,
@@ -118,12 +180,14 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         aiPrompt,
         setAiPrompt,
         aiLoading,
+        decomposing,
         saving,
         aiError,
         isDragging,
         isCanvasReady,
         save,
         applyAiEdit,
+        decompose,
         handleDragOver,
         handleDragLeave,
         handleDrop,
@@ -133,13 +197,26 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         model: aiEditModel,
         effectTarget,
         maskImage: supportsTransformMask ? transformMaskFile : null,
+        localReasoning,
         onSave,
     });
     const { brightness, contrast, saturation, filter } = targetAdjustments;
     const aiReferenceWarning = getAiTransformReferenceWarning(aiEditModel, referenceImages.length, draft);
+    const decompositionPlan = draft ? planLayerDecompositionTarget(draft, decompositionTarget) : null;
+    const localReplayInput = localReplayDraft?.request.localRunInputs;
+    const localTargetUnavailable = !!localReplayDraft && localReplayDraft.targetKey === null;
+    const layeredRouteWarning = layeredRouteState.status === 'error' ? layeredRouteState.message
+        : layeredRoute?.ready === false || (layeredRoute && !layeredRoute.features.layerDecomposition)
+            ? layeredRoute.reason ?? 'Check the Qwen-Image-Layered weights and runtime in Settings.'
+            : null;
     useEffect(() => { onBusyChange(aiLoading || saving || importing); }, [aiLoading, saving, importing, onBusyChange]);
 
     const targetKey = getMaskTargetKey(image?.id, draft);
+    const activeLocalReplay = draft && localReplayDraft && localReplayInput && !localTargetUnavailable
+        && localReplayDraft.targetKey === targetKey && localReplayDraft.layerStack === draft.layerStack
+        && localReplayDraft.adjustments === draft.adjustments && equalReferences(localReplayInput.references, draft.references)
+        ? localReplayDraft.request : undefined;
+    const targetBounds = activeLocalReplay?.localRunInputs?.targetDimensions ?? (draft ? planAiTransformTarget(draft).targetBounds : undefined);
     const resetMask = (message: string | null) => {
         maskTargetKeyRef.current = null;
         maskOperationRef.current += 1;
@@ -157,13 +234,17 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     useEffect(() => { syncMaskTarget(); }, [targetKey]);
     useEffect(() => () => { maskOperationRef.current += 1; }, []);
 
-    const restoreReplayMask = useEffectEvent(() => {
+    const restoreReplay = useEffectEvent(() => {
         setRequiresReplayMask(Boolean(replay?.mask));
+        setLocalReplayDraft(undefined);
         if (!replay) return;
         if (replay.model) setAiEditModel(replay.model);
-        if (replay.prompt) setAiPrompt(replay.prompt);
+        if (replay.prompt !== null) setAiPrompt(replay.prompt);
+        setLocalOptions(replay.localOptions);
+        setFluxBoxesText(undefined);
         let replayTargetKey = targetKey;
         const target = replay.mask?.target;
+        let selection: string[] | undefined;
         if (draft && target && target.kind !== 'legacy') {
             const recordedIds = new Set(target.kind === 'selected-layers' ? target.layerIds : []);
             const selectedLayers = draft.layerStack.layers.filter((layer) => layer.visible && recordedIds.has(layer.id));
@@ -173,9 +254,22 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                 resetMask('The saved mask target is unavailable. Choose a target and paint a new mask.');
                 return;
             }
-            const selectedLayerIds = selectedLayers.map((layer) => layer.id);
-            selectLayers(selectedLayerIds);
-            replayTargetKey = getMaskTargetKey(image?.id, { ...draft, selectedLayerIds });
+            selection = selectedLayers.map((layer) => layer.id);
+        } else if (draft && replay.localRunInputs) {
+            const resultLayer = draft.layerStack.layers.find((layer) => layer.id === replay.localTargetLayerId && layer.visible && layer.kind === 'ai-result');
+            if (replay.localTargetLayerId !== undefined && !resultLayer) {
+                replayTargetKey = null;
+            } else {
+                selection = resultLayer ? [resultLayer.id] : [];
+            }
+        }
+        if (draft && selection) {
+            selectLayers(selection);
+            replayTargetKey = getMaskTargetKey(image?.id, { ...draft, selectedLayerIds: selection });
+        }
+        if (draft && replay.localRunInputs) {
+            restoreReferences(replay.localRunInputs.references);
+            setLocalReplayDraft({ request: replay, layerStack: draft.layerStack, adjustments: draft.adjustments, targetKey: replayTargetKey });
         }
         maskOperationRef.current += 1;
         maskTargetKeyRef.current = replay.mask ? replayTargetKey : null;
@@ -183,15 +277,8 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         setMaskError(null);
     });
     useEffect(() => {
-        if (!draftLoading) restoreReplayMask();
+        if (!draftLoading) restoreReplay();
     }, [replay, draftLoading]);
-
-    const clearUnsupportedMask = useEffectEvent(() => {
-        if (!supportsTransformMask) {
-            resetMask(null);
-        }
-    });
-    useEffect(() => { clearUnsupportedMask(); }, [supportsTransformMask]);
 
     useEffect(() => () => {
         if (maskTargetUrl) {
@@ -311,10 +398,33 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
     const continueWithoutMask = () => {
         clearTransformMask();
         setRequiresReplayMask(false);
+        setLocalReplayDraft(undefined);
     };
 
     const handleAiEdit = async () => {
-        if (!waitingForReplayMask && await applyAiEdit()) setRequiresReplayMask(false);
+        if (canRunTransform && !localTargetUnavailable && !waitingForReplayMask && !unsupportedPaintedMask
+            && await applyAiEdit({ localOptions, fluxBoxesText, replay: activeLocalReplay })) {
+            setRequiresReplayMask(false);
+            setLocalReplayDraft(undefined);
+        }
+    };
+
+    const changeTransformModel = (model: ImageModelSlug) => {
+        setAiEditModel(model);
+        setLocalOptions(undefined);
+        setLocalReplayDraft(undefined);
+        setFluxBoxesText(undefined);
+        if (!imageModelSupportsTransformMask(model) && !isNewLocalImageModelSlug(model)) resetMask(null);
+    };
+
+    const changeTransformPrompt = (prompt: string) => {
+        setAiPrompt(prompt);
+        setLocalReplayDraft(undefined);
+    };
+
+    const changeLocalOptions = (options: LocalImageOptions) => {
+        setLocalOptions(options);
+        setLocalReplayDraft(undefined);
     };
 
     const applyTransformMask = async () => {
@@ -340,6 +450,7 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
         }
 
         setTransformMaskFile(new File([blob], 'transform-mask.png', { type: 'image/png' }));
+        setLocalReplayDraft(undefined);
         setMaskEditorOpen(false);
         setMaskError(null);
     };
@@ -414,6 +525,10 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
             </div>
         );
     }
+
+    const captionRun = draft?.aiTransformProvenance?.localRun ?? image.actualParameters?.localEdit;
+    const referenceToView = viewingReferenceIndex === null ? undefined : referencePreviews[viewingReferenceIndex];
+    const currentEditModelIsOffered = editModelChoices.some(({ slug }) => slug === aiEditModel);
 
     return (
         <div className="editor-container">
@@ -605,15 +720,54 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                         </div>
                     </div>
 
+                    {layeredCatalogRoute && <details className="sidebar-group" onToggle={(event) => setDecompositionOpen(event.currentTarget.open)}>
+                        <summary>Qwen-Image-Layered</summary>
+                        <div className="ai-edit-box">
+                            <label className="option-group">
+                                Decomposition target
+                                <select value={decompositionTarget} onChange={(event) => setDecompositionTarget(event.target.value === 'selected' ? 'selected' : 'composition')}>
+                                    <option value="composition">Visible composition</option>
+                                    <option value="selected">Selected raster layer</option>
+                                </select>
+                            </label>
+                            <label className="option-group">
+                                Layer count
+                                <select value={layerCount} onChange={(event) => setLayerCount(Number(event.target.value))}>
+                                    {QWEN_LAYER_COUNTS.map((count) => <option key={count} value={count}>{count}</option>)}
+                                </select>
+                            </label>
+                            <p className="field-relationship-note">640 resolution bucket</p>
+                            {!decompositionPlan && <p className="field-relationship-note">
+                                {decompositionTarget === 'selected' ? 'Select one visible raster layer.' : 'Show at least one layer to decompose the composition.'}
+                            </p>}
+                            {layeredRouteState.status === 'checking' && <p role="status">Checking model runtime…</p>}
+                            {layeredRouteWarning && <p className="info-message mini">{layeredRouteWarning} <button type="button" className="inline-link" onClick={onOpenSettings}>Open Settings</button></p>}
+                            <button
+                                className="btn-amber"
+                                type="button"
+                                disabled={!localCredential || !decompositionPlan || !layeredRoute?.features.layerDecomposition || layeredRoute.ready === false || !isCanvasReady || importing || aiLoading}
+                                onClick={() => {
+                                    if (localCredential && decompositionPlan) void decompose(localCredential, decompositionPlan, layerCount);
+                                }}
+                            >
+                                {decomposing ? <Loader2 className="spin" size={16} /> : <Layers size={16} />}
+                                {decomposing ? 'Decomposing…' : 'Decompose into layers'}
+                            </button>
+                        </div>
+                    </details>}
+
                     <details className="sidebar-group ai-edit-section" open={!!replay?.prompt}>
                         <summary>AI transform</summary>
                         <div className="ai-edit-box">
                             <div className="option-group">
                                 <label htmlFor="editor-image-model">Image model</label>
                                 <select id="editor-image-model" value={aiEditModel} onChange={(event) => {
-                                    if (isImageModelSlug(event.target.value)) setAiEditModel(event.target.value);
+                                    if (isImageModelSlug(event.target.value)) changeTransformModel(event.target.value);
                                 }}>
-                                    {getImageModelUiChoices().map((choice) => <option key={choice.slug} value={choice.slug}>{choice.label}</option>)}
+                                    {!currentEditModelIsOffered && <option value={aiEditModel}>{activeModel.label}</option>}
+                                    {editModelChoices.map((choice) => <option key={choice.slug} value={choice.slug}>
+                                        {choice.label}{isPreferredLocalFlux(choice.slug, localImageModels, 'edits') ? ' (preferred)' : ''}
+                                    </option>)}
                                 </select>
                             </div>
 
@@ -621,12 +775,25 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 aria-label="AI transformation prompt"
                                 placeholder="Describe your transformation... (e.g. 'Make it a sunset', 'Add a dragon in the sky')"
                                 value={aiPrompt}
-                                onChange={(e) => setAiPrompt(e.target.value)}
+                                onChange={(e) => changeTransformPrompt(e.target.value)}
                                 className="aura-input"
                                 style={{ minHeight: '100px', resize: 'vertical' }}
                                 disabled={aiLoading || !imageCredential || !isCanvasReady}
                             />
-                            {(supportsTransformMask || waitingForReplayMask) && (
+                            {activeLocalRoute && <LocalImageRunControls
+                                model={aiEditModel}
+                                operation="edit"
+                                route={activeLocalRoute}
+                                options={localOptions}
+                                sourceDimensions={targetBounds}
+                                fluxBoxesText={fluxBoxesText}
+                                onFluxBoxesChange={(text) => {
+                                    setFluxBoxesText(text);
+                                    setLocalReplayDraft(undefined);
+                                }}
+                                onChange={changeLocalOptions}
+                            />}
+                            {(supportsTransformMask || waitingForReplayMask || transformMaskFile) && (
                                 <div className="transform-mask-controls">
                                     {supportsTransformMask && (
                                         <button
@@ -651,15 +818,29 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 </div>
                             )}
                             {maskStatus && !maskEditorOpen && <div className="info-message mini" role="status">{maskStatus}</div>}
+                            {editRoute.status === 'checking' && <p role="status">Checking model runtime…</p>}
+                            {editRouteWarning && <p className="info-message mini">{editRouteWarning} <button type="button" className="inline-link" onClick={onOpenSettings}>Open Settings</button></p>}
+                            {localTargetUnavailable && <div className="error-message mini" role="alert">
+                                The saved AI transform target is unavailable. <button type="button" className="inline-link" onClick={() => setLocalReplayDraft(undefined)}>Use current target</button>
+                            </div>}
                             <button
                                 className="btn-amber"
                                 onClick={() => { void handleAiEdit(); }}
-                                disabled={importing || aiLoading || waitingForReplayMask || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
+                                disabled={importing || aiLoading || waitingForReplayMask || unsupportedPaintedMask || localTargetUnavailable
+                                    || !canRunTransform || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
                                 style={{ width: '100%' }}
                             >
-                                {aiLoading ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}
-                                {aiLoading ? 'Transforming image...' : 'Transform with AI'}
+                                {aiLoading && !decomposing ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}
+                                {aiLoading && !decomposing ? 'Transforming image...' : 'Transform with AI'}
                             </button>
+                            <LocalImageRunCaption run={captionRun} onReuse={captionRun?.model === IDEOGRAM_4_6_DEV_IMAGE_MODEL ? () => {
+                                if (captionRun.model !== aiEditModel) changeTransformModel(captionRun.model);
+                                changeTransformPrompt(captionRun.effectiveCaption);
+                                changeLocalOptions({
+                                    ...(captionRun.model === aiEditModel ? localOptions : {}),
+                                    promptMode: captionRun.options.promptMode === 'plain' ? 'plain' : 'json',
+                                });
+                            } : undefined} />
 
                             <div
                                 className={`reference-section mini ${isDragging ? 'dragging' : ''}`}
@@ -669,18 +850,31 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                                 onPaste={handleReferencePaste}
                                 tabIndex={0}
                             >
-                                <label>Reference images (optional) {isDragging && '- DROP TO UPLOAD'}</label>
+                                <label>Reference images {isDragging ? '- DROP TO UPLOAD' : '(in order)'}</label>
                                 <div className="reference-grid mini">
                                     <Presence>{referencePreviews.map((url: string, idx: number) => (
-                                        <div key={url} className="reference-preview mini glass-panel">
-                                            <img src={url} alt="Reference" />
+                                        <div key={`${url}-${idx}`} className="reference-preview mini glass-panel">
+                                            <button type="button" className="reference-open" aria-label={`Preview reference ${idx + 1}`} onClick={() => setViewingReferenceIndex(idx)}>
+                                                <img src={url} alt="Reference" />
+                                            </button>
                                             <button
+                                                type="button"
                                                 className="remove-ref"
                                                 aria-label={`Remove reference ${idx + 1}`}
                                                 onClick={() => removeReferenceAt(idx)}
                                             >
                                                 <X size={12} />
                                             </button>
+                                            {referencePreviews.length > 1 && <div style={{ position: 'absolute', bottom: 4, left: 4, display: 'flex', gap: 2 }}>
+                                                <button type="button" className="remove-ref" style={{ position: 'static' }} disabled={idx === 0}
+                                                    aria-label={`Move reference ${idx + 1} earlier`} onClick={() => moveReference(idx, idx - 1)}>
+                                                    <ChevronLeft size={12} />
+                                                </button>
+                                                <button type="button" className="remove-ref" style={{ position: 'static' }} disabled={idx === referencePreviews.length - 1}
+                                                    aria-label={`Move reference ${idx + 1} later`} onClick={() => moveReference(idx, idx + 1)}>
+                                                    <ChevronRight size={12} />
+                                                </button>
+                                            </div>}
                                         </div>
                                     ))}</Presence>
                                     <label className="upload-ref mini glass-panel">
@@ -714,6 +908,14 @@ const EditorView: React.FC<EditorViewProps> = ({ isActive, onBusyChange, image, 
                     </div>
                 </fieldset>
             </div>
+            <Presence>{referenceToView && viewingReferenceIndex !== null && <ReferenceImageModal
+                imageUrl={referenceToView}
+                onClose={() => setViewingReferenceIndex(null)}
+                hasNext={viewingReferenceIndex < referencePreviews.length - 1}
+                hasPrevious={viewingReferenceIndex > 0}
+                onNext={() => setViewingReferenceIndex(viewingReferenceIndex + 1)}
+                onPrevious={() => setViewingReferenceIndex(viewingReferenceIndex - 1)}
+            />}</Presence>
             <Presence>{maskEditorOpen && (
                 <Modal label="Transform mask" className="transform-mask-modal" onClose={closeMaskEditor}>
                     <div className="modal-content transform-mask-dialog">

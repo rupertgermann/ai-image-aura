@@ -10,6 +10,7 @@ import {
     type ImageModelSlug,
     type StoredReasoningModelSlug,
 } from '../utils/openaiModels';
+import { buildLocalRunInputAssets, type LocalRunInputAssets } from './localRunInputs';
 
 export interface AutopilotLineageGoal {
     text: string;
@@ -71,6 +72,7 @@ export interface AutopilotLineageMetadata extends Record<string, unknown> {
     actualParameters?: ActualImageParameters;
     costLedger?: ApiCostLedger;
     references?: string[];
+    localRunInputs?: LocalRunInputAssets;
 }
 
 export interface AutopilotTimelineMetadata {
@@ -113,11 +115,16 @@ export function buildAutopilotLineageMetadata(input: {
 }): AutopilotLineageMetadata {
     const { model, controls } = input.settings;
     const archiveFields = buildImageModelArchiveFields(model, controls);
+    const localRun = input.actualParameters?.localRun;
+    const width = localRun?.actual.width ?? archiveFields.width;
+    const height = localRun?.actual.height ?? archiveFields.height;
     const runLabel = buildAutopilotRunLabel(input.goal);
     const feedback = input.evaluation.feedback.filter((entry) => entry.trim().length > 0);
 
     return {
-        ...(input.references !== undefined ? { references: input.references.slice() } : {}),
+        ...(input.references !== undefined ? localRun
+            ? { localRunInputs: buildLocalRunInputAssets(input.references) }
+            : { references: input.references.slice() } : {}),
         goal: {
             text: input.goal,
         },
@@ -137,16 +144,16 @@ export function buildAutopilotLineageMetadata(input: {
         reasoningModel: buildAutopilotReasoningModel(input.reasoningModel, input.localReasoningModelId),
         imageModel: buildLineageImageModel(model, controls),
         dimensions: {
-            width: archiveFields.width,
-            height: archiveFields.height,
+            width,
+            height,
         },
         prompt: input.prompt,
         model,
         quality: archiveFields.quality,
         aspectRatio: archiveFields.aspectRatio,
         background: archiveFields.background,
-        width: archiveFields.width,
-        height: archiveFields.height,
+        width,
+        height,
         imageSize: getLineageImageSize(model, archiveFields.quality),
         style: input.settings.style,
         lighting: input.settings.lighting,

@@ -3,16 +3,19 @@ import Presence from '../components/Presence';
 import ProjectLinks from '../components/ProjectLinks';
 import { Key, Save, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
 import { normalizeLocalServerUrl } from '../app/providerKeys';
+import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
 import { normalizeLocalReasoningBaseUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { testLocalReasoningConnection, type LocalReasoningCatalog } from '../autopilot/localReasoningModels';
-import { testLocalServerConnection } from '../image-workflow/LocalImageProvider';
+import { discoverLocalImageModels, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import type { CompletionNotificationReadiness } from '../app/CompletionNotificationPort';
+import { getImageModelLabel, isLocalImageModelSlug, type LocalImageModelSlug } from '../utils/openaiModels';
 
 interface SettingsViewProps {
     onOpenGenerate: () => void;
     apiKey: string | null;
     googleApiKey: string | null;
     localServerUrl: string | null;
+    testLocalImageConnection?: (url: string) => ReturnType<typeof discoverLocalImageModels>;
     localReasoning: LocalReasoningConfig | null;
     completionNotificationsEnabled: boolean;
     completionNotificationReadiness: CompletionNotificationReadiness;
@@ -28,6 +31,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     apiKey,
     googleApiKey,
     localServerUrl,
+    testLocalImageConnection,
     localReasoning,
     completionNotificationsEnabled,
     completionNotificationReadiness,
@@ -66,6 +70,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             <LocalServerSection
                 localServerUrl={localServerUrl}
                 onSave={onLocalServerUrlChange}
+                testConnection={testLocalImageConnection}
             />
 
             <LocalReasoningSection config={localReasoning} onSave={onLocalReasoningChange} />
@@ -249,14 +254,15 @@ function LocalReasoningSection({ config, onSave }: {
 interface LocalServerSectionProps {
     localServerUrl: string | null;
     onSave: (url: string) => void;
+    testConnection?: SettingsViewProps['testLocalImageConnection'];
 }
 
-const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl, onSave }) => {
+const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl, onSave, testConnection = discoverLocalImageModels }) => {
     const [draftUrl, setDraftUrl] = useState(localServerUrl ?? '');
     const [error, setError] = useState<string | null>(null);
     const [saved, setSaved] = useState(false);
     const [testing, setTesting] = useState(false);
-    const [connection, setConnection] = useState<Awaited<ReturnType<typeof testLocalServerConnection>> | null>(null);
+    const [connection, setConnection] = useState<Awaited<ReturnType<typeof discoverLocalImageModels>> | null>(null);
     const configuredUrl = normalizeLocalServerUrl(localServerUrl);
 
     const handleSave = () => {
@@ -277,7 +283,7 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
         setTesting(true);
         setConnection(null);
         try {
-            setConnection(await testLocalServerConnection(configuredUrl));
+            setConnection(await testConnection(configuredUrl));
         } finally {
             setTesting(false);
         }
@@ -298,6 +304,7 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                     type="url"
                     placeholder="http://127.0.0.1:1234"
                     value={draftUrl}
+                    disabled={testing}
                     onChange={(event) => {
                         setDraftUrl(event.target.value);
                         setError(null);
@@ -350,9 +357,54 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                     </SettingsMessage>
                 )}
             </Presence>
+            {configuredUrl && connection?.status === 'connected' && connection.models.length > 0 && (
+                <LocalImageModelCapabilities url={configuredUrl} models={connection.models} />
+            )}
         </section>
     );
 };
+
+function LocalImageModelCapabilities({ url, models }: { url: string; models: readonly LocalImageModelRoute[] }) {
+    const [model, setModel] = useState<LocalImageModelSlug | null>(null);
+    const state = useLocalImageModelRoute({ credential: url, model });
+    const route = state.status === 'resolved' ? state.route : undefined;
+    const operations = route && ([
+        ['generation', 'Generation'],
+        ['edits', 'Reference edits'],
+        ['transformMask', 'Painted masks'],
+        ['layerDecomposition', 'Layer decomposition'],
+        ['magicPrompt', 'Magic Prompt'],
+        ['snapback', 'Snapback'],
+        ['imageLora', 'Image LoRA'],
+        ['advancedSampling', 'Advanced sampling'],
+        ['editExactSize', 'Exact-size edits'],
+    ] as const).filter(([id]) => route.features[id]).map(([, label]) => label);
+
+    return <div className="option-group">
+        <label htmlFor="local-image-model-capabilities">Check model capabilities</label>
+        <select id="local-image-model-capabilities" value={model ?? ''} onChange={(event) => {
+            const id = event.target.value;
+            setModel(isLocalImageModelSlug(id) ? id : null);
+        }}>
+            <option value="">Select a model</option>
+            {models.map(({ id }) => <option key={id} value={id}>
+                {getImageModelLabel(id)}{isPreferredLocalFlux(id, models, 'generation') ? ' (preferred)' : ''}
+            </option>)}
+        </select>
+        {state.status === 'checking' && <p role="status">Checking model runtime…</p>}
+        {route && <div>
+            <p><code>{route.id}</code> · {route.runtime}{route.runtimeRevision ? ` (${route.runtimeRevision})` : ''} · {route.routing}</p>
+            <p>{route.ready === true ? 'Weights ready' : route.ready === false ? 'Runtime unavailable' : 'Weight readiness unverified'}
+                {route.weightRevision ? <> · <code>{route.weightRevision}</code></> : null}
+            </p>
+            {route.ready !== false && !!operations?.length && <p>{operations.join(' · ')}</p>}
+            {route.ready === false && <p className="error-message mini" role="alert">
+                {route.reason ?? 'Check the model weights and restart the local image server.'}
+            </p>}
+        </div>}
+        {state.status === 'error' && <p className="error-message mini" role="alert">{state.message}</p>}
+    </div>;
+}
 
 interface ProviderKeySectionProps {
     title: string;

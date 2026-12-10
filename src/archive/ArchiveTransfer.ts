@@ -5,6 +5,7 @@ import type { LineageStep } from '../lineage/types';
 import { lineageStore, type LineageStore } from '../lineage/LineageStore';
 import { downloadBlob } from '../download/download';
 import { readEditorLineageTransformMask, type EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
+import { parseLocalRunInputAssets, type LocalRunInputAsset, type LocalRunInputAssets } from '../lineage/localRunInputs';
 import {
     ARCHIVE_MANIFEST_FILE,
     LINEAGE_MANIFEST_FILE,
@@ -224,19 +225,26 @@ async function addLineageAssetsToZip(zip: JSZip, steps: LineageStep[]): Promise<
     return Promise.all(steps.map(async (step) => {
         const nextStep = cloneLineageStep(step);
         const transformMask = readEditorLineageTransformMask(nextStep.metadata);
-
-        if (!transformMask?.dataUrl) {
-            return nextStep;
+        if (transformMask?.dataUrl) {
+            const fileName = `aura-${step.id}-transform-mask.${transformMask.mimeType === 'image/png' ? 'png' : 'bin'}`;
+            zip.file(fileName, await imageUrlToBytes(transformMask.dataUrl));
+            setTransformMaskAsset(nextStep.metadata, {
+                assetId: transformMask.assetId,
+                fileName,
+                mimeType: transformMask.mimeType,
+                ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
+            });
         }
 
-        const fileName = `aura-${step.id}-transform-mask.${transformMask.mimeType === 'image/png' ? 'png' : 'bin'}`;
-        zip.file(fileName, await imageUrlToBytes(transformMask.dataUrl));
-        setTransformMaskAsset(nextStep.metadata, {
-            assetId: transformMask.assetId,
-            fileName,
-            mimeType: transformMask.mimeType,
-            ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
-        });
+        const inputs = parseLocalRunInputAssets(nextStep.metadata.localRunInputs);
+        if (inputs) {
+            nextStep.metadata.localRunInputs = await mapLocalRunInputAssets(inputs, async (asset, role) => {
+                if (!('dataUrl' in asset)) return asset;
+                const fileName = `aura-${step.id}-local-${role}.${getImageExtension(asset.mimeType)}`;
+                zip.file(fileName, await imageUrlToBytes(asset.dataUrl));
+                return { fileName, mimeType: asset.mimeType };
+            });
+        }
 
         return nextStep;
     }));
@@ -245,25 +253,50 @@ async function addLineageAssetsToZip(zip: JSZip, steps: LineageStep[]): Promise<
 async function hydrateLineageAssetsFromZip(zip: JSZip, step: LineageStep, missingAssetFiles: string[]): Promise<LineageStep> {
     const nextStep = cloneLineageStep(step);
     const transformMask = readEditorLineageTransformMask(nextStep.metadata);
-
-    if (!transformMask?.fileName || transformMask.dataUrl) {
-        return nextStep;
+    if (transformMask?.fileName && !transformMask.dataUrl) {
+        const file = zip.file(transformMask.fileName);
+        if (file) {
+            setTransformMaskAsset(nextStep.metadata, {
+                assetId: transformMask.assetId,
+                dataUrl: bytesToDataUrl(await file.async('uint8array'), transformMask.mimeType),
+                mimeType: transformMask.mimeType,
+                ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
+            });
+        } else {
+            missingAssetFiles.push(transformMask.fileName);
+        }
     }
 
-    const file = zip.file(transformMask.fileName);
-    if (!file) {
-        missingAssetFiles.push(transformMask.fileName);
-        return nextStep;
+    const inputs = parseLocalRunInputAssets(nextStep.metadata.localRunInputs);
+    if (inputs) {
+        nextStep.metadata.localRunInputs = await mapLocalRunInputAssets(inputs, async (asset) => {
+            if (!('fileName' in asset)) return asset;
+            const file = zip.file(asset.fileName);
+            if (!file) {
+                missingAssetFiles.push(asset.fileName);
+                return asset;
+            }
+            return { dataUrl: bytesToDataUrl(await file.async('uint8array'), asset.mimeType), mimeType: asset.mimeType };
+        });
     }
-
-    setTransformMaskAsset(nextStep.metadata, {
-        assetId: transformMask.assetId,
-        dataUrl: bytesToDataUrl(await file.async('uint8array'), transformMask.mimeType),
-        mimeType: transformMask.mimeType,
-        ...(transformMask.targetLayerIds ? { targetLayerIds: transformMask.targetLayerIds } : {}),
-    });
 
     return nextStep;
+}
+
+async function mapLocalRunInputAssets(
+    assets: LocalRunInputAssets,
+    map: (asset: LocalRunInputAsset, role: string) => Promise<LocalRunInputAsset>,
+): Promise<LocalRunInputAssets> {
+    const references = await Promise.all(assets.references.map((asset, index) => map(asset, `reference-${index + 1}`)));
+    if (assets.kind === 'generation') return { ...assets, references };
+
+    const target = await map(assets.target, 'target');
+    const compositionContext = assets.compositionContext ? await map(assets.compositionContext, 'context') : undefined;
+    return { ...assets, target, references, ...(compositionContext ? { compositionContext } : {}) };
+}
+
+function getImageExtension(mimeType: string): string {
+    return /^(image\/)(png|jpeg|webp|gif)$/.exec(mimeType)?.[2] ?? 'bin';
 }
 
 async function importLayerStack(zip: JSZip, layerStack: ArchiveManifestLayerStack | undefined, missingAssetFiles: string[]): Promise<ArchiveLayerStack | undefined> {

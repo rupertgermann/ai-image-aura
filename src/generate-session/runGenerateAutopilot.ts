@@ -4,9 +4,11 @@ import { getActiveGenerateModel, getImageModelDraftKey, type GenerateBatchSnapsh
 import type { LineageStore } from '../lineage/LineageStore';
 import type { GenerateImageInput, ImageWorkflow } from '../image-workflow/ImageWorkflow';
 import { imageWorkflow } from '../image-workflow/ImageWorkflow';
-import type { Provider, ReasoningModelSlug } from '../utils/openaiModels';
+import { isNewLocalImageModelSlug, LOCAL_REASONING_MODEL, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import { buildImageModelGenerateReferenceRunPlan } from '../image-models/ImageModelControls';
 import type { ApiCostLedger } from '../db/types';
+import { withLocalImageRun } from '../db/actualImageParameters';
+import { withFluxImageBoxes } from './localImageOptions';
 
 interface RunGenerateAutopilotInput {
     goal: string;
@@ -37,9 +39,15 @@ export async function runGenerateAutopilot(input: RunGenerateAutopilotInput): Pr
     const createSession = input.createSession ?? createAutopilotSession;
     const workflow = input.workflow ?? imageWorkflow;
     const runDraft = structuredClone(input.draft);
-    runDraft[getImageModelDraftKey(runDraft.model)].batchSize = 1;
+    const controls = runDraft[getImageModelDraftKey(runDraft.model)];
+    if (controls) controls.batchSize = 1;
     const imageModel = getActiveGenerateModel(runDraft);
+    const usesLocalOptions = isNewLocalImageModelSlug(runDraft.model);
     const referenceRunPlan = buildImageModelGenerateReferenceRunPlan(runDraft.model, input.referenceImages);
+    if (referenceRunPlan.referenceLimitError) throw new Error(referenceRunPlan.referenceLimitError);
+    if (usesLocalOptions && runDraft.localOptions?.promptMode === 'json') {
+        throw new Error('Use Single Shot to run a JSON prompt. Choose a natural-language prompt mode for Autopilot.');
+    }
     const usedReferenceImages = referenceRunPlan.providerReferenceImages.slice();
     const usedReferences = await workflow.serializeReferences(usedReferenceImages.slice());
     const source = input.sessionStore.loadLineageSource();
@@ -57,10 +65,15 @@ export async function runGenerateAutopilot(input: RunGenerateAutopilotInput): Pr
             lighting: runDraft.lighting,
             palette: runDraft.palette,
             referenceImages: usedReferenceImages,
+            ...(usesLocalOptions ? {
+                localOptions: withFluxImageBoxes(runDraft.localOptions, runDraft.localFluxBoxes),
+                localReplay: runDraft.localReplay,
+                localReasoning: input.localReasoning,
+            } : {}),
         },
         imageCredential: input.imageCredential,
         getProviderCredential: input.getProviderCredential,
-        reasoningModel: input.reasoningModel,
+        reasoningModel: usesLocalOptions ? LOCAL_REASONING_MODEL : input.reasoningModel,
         localReasoning: input.localReasoning,
         initialParentStepId: originalSource?.stepId ?? null,
         initialCostLedger: input.initialCostLedger,
@@ -119,12 +132,12 @@ async function generateSingleImage(
     const result = results.find((result) => result.status === 'success');
 
     if (!result) {
-        throw new Error('No image data returned from image provider');
+        throw new Error(results.find((slot) => slot.status === 'failed')?.error ?? 'No image data returned from image provider');
     }
 
     return {
         imageDataUrl: result.imageUrl,
-        actualParameters: result.actualParameters,
+        actualParameters: withLocalImageRun(result.actualParameters, result.localRun),
         costLedger: result.costLedger,
     };
 }

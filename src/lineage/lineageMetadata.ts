@@ -1,11 +1,16 @@
 import { isStoredImageModelSlug, isStoredReasoningModelSlug } from '../utils/openaiModels';
 import type { LineageStepType } from './types';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
+import { parseLocalImageRun } from '../local-images/LocalImageRun';
+import { parseLocalRunInputAssets } from './localRunInputs';
 
 export function parseLineageMetadata(
     stepType: LineageStepType,
     metadata: Record<string, unknown>,
 ): Record<string, unknown> {
+    if (metadata.localRunInputs !== undefined && !parseLocalRunInputAssets(metadata.localRunInputs)) {
+        throw new Error('Invalid lineage local image inputs');
+    }
     switch (stepType) {
         case 'generation':
         case 'reference-generation':
@@ -110,6 +115,14 @@ function validateActualParameters(value: unknown) {
     if (actualParameters.elapsedMs !== undefined) {
         requireFiniteNumber(actualParameters.elapsedMs, 'lineage actualParameters elapsedMs');
     }
+    validateLocalImageRun(actualParameters.localRun);
+    validateLocalImageRun(actualParameters.localEdit);
+}
+
+function validateLocalImageRun(value: unknown) {
+    if (value !== undefined && !parseLocalImageRun(value)) {
+        throw new Error('Invalid lineage local image run');
+    }
 }
 
 function validateCostLedger(value: unknown) {
@@ -171,6 +184,7 @@ function validateEditorAiEdit(value: unknown) {
     }
     validateEditorTransformTarget(aiEdit.transformTarget);
     validateTransformMaskAsset(aiEdit.transformMask);
+    validateLocalImageRun(aiEdit.localRun);
 }
 
 function validateEditorTransformTarget(value: unknown) {

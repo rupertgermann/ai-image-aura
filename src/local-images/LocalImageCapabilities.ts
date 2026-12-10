@@ -1,0 +1,255 @@
+import {
+    FLUX_2_KLEIN_4B_IMAGE_MODEL,
+    FLUX_3_IMAGE_KLEIN_IMAGE_MODEL,
+    IDEOGRAM_4_6_DEV_IMAGE_MODEL,
+    KREA_2_TURBO_IMAGE_MODEL,
+    MINIMAX_H3_IMAGE_MODEL,
+    MOSS_IMAGE_SFT_IMAGE_MODEL,
+    QWEN_IMAGE_2_1_IMAGE_MODEL,
+    QWEN_IMAGE_LAYERED_IMAGE_MODEL,
+    Z_IMAGE_TURBO_IMAGE_MODEL,
+    isLocalImageModelSlug,
+    resolveImageModelConfig,
+    type ImageModelOperations,
+    type LocalImageModelSlug,
+} from '../utils/openaiModels';
+
+export const NATIVE_CAPABILITIES_PATH = '/sdcpp/v1/capabilities';
+const AURA_CAPABILITIES_PATH = '/aura/v1/capabilities';
+const NATIVE_RUNTIME = 'sdcpp';
+
+export interface LocalImageRouteFeatures extends ImageModelOperations {
+    magicPrompt: boolean;
+    snapback: boolean;
+    imageLora: boolean;
+    advancedSampling: boolean;
+    editExactSize: boolean;
+}
+
+export interface LocalImageRouteAdapter {
+    id: string;
+    revision: string;
+    captionDropout: boolean;
+    label?: string;
+}
+
+export interface LocalImageModelRoute {
+    id: LocalImageModelSlug;
+    runtime: string;
+    runtimeRevision?: string;
+    weightRevision?: string;
+    routing: 'direct' | 'llama-swap';
+    ready?: boolean;
+    reason?: string;
+    features: LocalImageRouteFeatures;
+    adapters: LocalImageRouteAdapter[];
+}
+
+type LocalServerConnectionError = { status: 'http-error'; httpStatus: number } | { status: 'unreachable'; url: string };
+export type LocalServerConnectionResult = { status: 'connected'; modelIds: string[] } | LocalServerConnectionError;
+export type LocalImageModelsResult = { status: 'connected'; modelIds: string[]; models: LocalImageModelRoute[] } | LocalServerConnectionError;
+
+interface ListedLocalModel {
+    id: string;
+    metadata?: Record<string, unknown>;
+    routing: LocalImageModelRoute['routing'];
+}
+
+export async function testLocalServerConnection(url: string, fetchImpl: typeof fetch = fetch): Promise<LocalServerConnectionResult> {
+    const result = await readModelList(url.replace(/\/+$/, ''), fetchImpl);
+    if (result.status !== 'connected') return result;
+    return { status: 'connected', modelIds: result.entries.map(({ id }) => id) };
+}
+
+export async function discoverLocalImageModels(url: string, fetchImpl: typeof fetch = fetch): Promise<LocalImageModelsResult> {
+    const server = await inspectLocalImageServer(url, fetchImpl);
+    if (server.status !== 'connected') return server;
+
+    const models = new Map<LocalImageModelSlug, LocalImageModelRoute>();
+    for (const { id, metadata, routing } of server.entries) {
+        if (isLocalImageModelSlug(id)) models.set(id, parseRoute(id, routing, metadata));
+    }
+    if (server.direct) models.set(server.direct.id, server.direct);
+    for (const route of server.adapters) models.set(route.id, route);
+    const modelIds = server.entries.map(({ id }) => id);
+    for (const id of models.keys()) if (!modelIds.includes(id)) modelIds.push(id);
+    return { status: 'connected', modelIds, models: [...models.values()] };
+}
+
+export async function discoverLocalImageModel(url: string, model: LocalImageModelSlug, fetchImpl: typeof fetch = fetch): Promise<LocalImageModelRoute | null> {
+    const result = await discoverLocalImageModels(url, fetchImpl);
+    if (result.status === 'unreachable') throw new Error(`Could not reach the local image server at ${result.url}.`);
+    if (result.status === 'http-error') throw new Error(`The local image server returned HTTP ${result.httpStatus} for /v1/models. Check the URL in Settings.`);
+
+    const route = result.models.find(({ id }) => id === model);
+    if (!route) return null;
+    if (route.routing === 'direct' || route.ready === false) return route;
+
+    const prefix = `${url.replace(/\/+$/, '')}${upstreamModelPrefix(model)}`;
+    if (model === IDEOGRAM_4_6_DEV_IMAGE_MODEL) {
+        const response = await readLocalJson(`${prefix}${AURA_CAPABILITIES_PATH}`, fetchImpl);
+        return readAuraRoutes(response, 'llama-swap').find(({ id }) => id === model) ?? {
+            ...route,
+            ready: false,
+            reason: 'Ideogram requires the AURA adapter with local screening. Install or restart its selected runtime.',
+        };
+    }
+
+    if (route.ready === true && !resolveImageModelConfig(model).capabilities.transformMask) {
+        return route;
+    }
+    const native = parseNativeRoute(await readLocalJson(`${prefix}${NATIVE_CAPABILITIES_PATH}`, fetchImpl), 'llama-swap');
+    if (!native) return route;
+    if (native.id !== model) {
+        return {
+            ...route,
+            ready: false,
+            reason: `The selected route loaded ${resolveImageModelConfig(native.id).label}. Check your llama-swap configuration.`,
+        };
+    }
+    return {
+        ...native,
+        ...route,
+        ready: native.ready,
+        weightRevision: route.weightRevision ?? native.weightRevision,
+        runtimeRevision: route.runtimeRevision ?? native.runtimeRevision,
+        features: {
+            ...route.features,
+            generation: route.features.generation && native.features.generation,
+            edits: route.features.edits && native.features.edits,
+            layerDecomposition: route.features.layerDecomposition && native.features.layerDecomposition,
+            transformMask: route.features.transformMask || native.features.transformMask,
+        },
+    };
+}
+
+export function upstreamModelPrefix(model: string) {
+    return `/upstream/${encodeURIComponent(model)}`;
+}
+
+export function identifyNativeCheckpoint(value: unknown): LocalImageModelSlug | undefined {
+    if (!isRecord(value) || !isRecord(value.model)) return undefined;
+    const token = readText(value.model, 'name') ?? readText(value.model, 'stem');
+    if (!token) return undefined;
+    const name = token.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    const prefixes: [string, LocalImageModelSlug][] = [
+        ['qwenimage21', QWEN_IMAGE_2_1_IMAGE_MODEL],
+        ['flux2klein4b', FLUX_2_KLEIN_4B_IMAGE_MODEL],
+        ['zimageturbo', Z_IMAGE_TURBO_IMAGE_MODEL],
+        ['krea2turbo', KREA_2_TURBO_IMAGE_MODEL],
+        ['mossimagesft', MOSS_IMAGE_SFT_IMAGE_MODEL],
+        ['flux3imageklein', FLUX_3_IMAGE_KLEIN_IMAGE_MODEL],
+        ['minimaxh3image', MINIMAX_H3_IMAGE_MODEL],
+        ['ideogram46', IDEOGRAM_4_6_DEV_IMAGE_MODEL],
+        ['qwenimagelayered', QWEN_IMAGE_LAYERED_IMAGE_MODEL],
+    ];
+    return prefixes.find(([prefix]) => name.startsWith(prefix))?.[1];
+}
+
+async function inspectLocalImageServer(url: string, fetchImpl: typeof fetch) {
+    const serverUrl = url.replace(/\/+$/, '');
+    const result = await readModelList(serverUrl, (input) => fetchImpl(input, { credentials: 'omit', redirect: 'error' }));
+    if (result.status !== 'connected') return result;
+
+    const needDirectNative = !result.entries.some(({ id }) => isLocalImageModelSlug(id));
+    const [aura, native] = await Promise.all([
+        readLocalJson(`${serverUrl}${AURA_CAPABILITIES_PATH}`, fetchImpl),
+        needDirectNative ? readLocalJson(`${serverUrl}${NATIVE_CAPABILITIES_PATH}`, fetchImpl) : null,
+    ]);
+    return { ...result, direct: parseNativeRoute(native, 'direct'), adapters: readAuraRoutes(aura, 'direct') };
+}
+
+async function readModelList(serverUrl: string, fetchImpl: typeof fetch): Promise<{
+    status: 'connected';
+    entries: ListedLocalModel[];
+} | LocalServerConnectionError> {
+    let response: Response;
+    try {
+        response = await fetchImpl(`${serverUrl}/v1/models`);
+    } catch {
+        return { status: 'unreachable', url: serverUrl };
+    }
+    if (!response.ok) return { status: 'http-error', httpStatus: response.status };
+
+    const body: unknown = await response.json().catch(() => null);
+    const entries = isRecord(body) && Array.isArray(body.data) ? body.data.flatMap((item: unknown): ListedLocalModel[] => {
+        if (!isRecord(item) || typeof item.id !== 'string' || !item.id.trim()) return [];
+        const swap = isRecord(item.meta) && isRecord(item.meta.llamaswap) ? item.meta.llamaswap : null;
+        const metadata = swap && isRecord(swap.aura_model) ? swap.aura_model : undefined;
+        return [{ id: item.id.trim(), metadata, routing: metadata?.routing === 'direct' ? 'direct' : 'llama-swap' }];
+    }) : [];
+    return { status: 'connected', entries };
+}
+
+function readAuraRoutes(value: unknown, routing: LocalImageModelRoute['routing']): LocalImageModelRoute[] {
+    if (!isRecord(value) || !Array.isArray(value.models)) return [];
+    return value.models.flatMap((model: unknown) => isRecord(model) && isLocalImageModelSlug(model.id) && typeof model.runtime === 'string'
+        ? [parseRoute(model.id, routing, model)]
+        : []);
+}
+
+function parseRoute(id: LocalImageModelSlug, routing: LocalImageModelRoute['routing'], metadata?: Record<string, unknown>): LocalImageModelRoute {
+    const capabilities = resolveImageModelConfig(id).capabilities;
+    const reported = isRecord(metadata?.features) ? metadata.features : {};
+    const runtime = readText(metadata, 'runtime') ?? (id === IDEOGRAM_4_6_DEV_IMAGE_MODEL ? 'ideogram-native' : NATIVE_RUNTIME);
+    return {
+        id,
+        runtime,
+        routing,
+        ready: typeof metadata?.ready === 'boolean' ? metadata.ready : undefined,
+        reason: readText(metadata, 'reason'),
+        runtimeRevision: readText(metadata, 'runtimeRevision'),
+        weightRevision: readText(metadata, 'weightRevision'),
+        features: {
+            generation: capabilities.generation && reported.generation !== false,
+            edits: capabilities.edits && reported.edits !== false,
+            layerDecomposition: capabilities.layerDecomposition && reported.layerDecomposition !== false,
+            transformMask: (capabilities.transformMask || id === FLUX_3_IMAGE_KLEIN_IMAGE_MODEL) && reported.transformMask === true,
+            magicPrompt: reported.magicPrompt === true,
+            snapback: reported.snapback === true,
+            imageLora: reported.imageLora === true,
+            advancedSampling: reported.advancedSampling === true,
+            editExactSize: reported.editExactSize === true,
+        },
+        adapters: Array.isArray(metadata?.adapters) ? metadata.adapters.flatMap((adapter: unknown) => {
+            if (!isRecord(adapter) || typeof adapter.id !== 'string' || typeof adapter.revision !== 'string') return [];
+            return [{ id: adapter.id, revision: adapter.revision, captionDropout: adapter.captionDropout === true, label: readText(adapter, 'label') }];
+        }) : [],
+    };
+}
+
+function parseNativeRoute(value: unknown, routing: LocalImageModelRoute['routing']): LocalImageModelRoute | null {
+    if (!isRecord(value)) return null;
+    const id = identifyNativeCheckpoint(value);
+    if (!id) return null;
+    const features = isRecord(value.features) ? value.features : {};
+    const checkpoint = isRecord(value.model) ? value.model : undefined;
+    const imageReady = value.current_mode === 'img_gen' || isRecord(value.features);
+    return parseRoute(id, routing, {
+        ready: id !== IDEOGRAM_4_6_DEV_IMAGE_MODEL && imageReady,
+        reason: id === IDEOGRAM_4_6_DEV_IMAGE_MODEL ? 'Ideogram requires the AURA adapter with local screening.' : undefined,
+        runtimeRevision: readText(value, 'version'),
+        weightRevision: readText(checkpoint, 'name'),
+        features: {
+            generation: imageReady,
+            edits: features.ref_images !== false,
+            layerDecomposition: imageReady,
+            transformMask: resolveImageModelConfig(id).capabilities.transformMask && features.init_image === true && features.mask_image === true,
+        },
+    });
+}
+
+async function readLocalJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
+    const response = await fetchImpl(url, { credentials: 'omit', redirect: 'error' }).catch(() => null);
+    return response?.ok ? response.json().catch(() => null) : null;
+}
+
+function readText(record: Record<string, unknown> | undefined, field: string) {
+    const value = record?.[field];
+    return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

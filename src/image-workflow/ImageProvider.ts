@@ -2,6 +2,9 @@ import type { ImageBackground, ImageQuality } from '../utils/openai';
 import { openAiImageProvider } from './OpenAiImageProvider';
 import { GOOGLE_PROVIDER, OPENAI_PROVIDER, type ImageModelConfig, type NanoBananaAspectRatio, type NanoBananaImageSize, type Provider } from '../utils/openaiModels';
 import { createLocalImageProvider } from './LocalImageProvider';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
+import type { DecomposeImageInput, DecomposeImageResult } from '../local-images/LocalNativeJobs';
 
 export interface ImageProviderRequest {
     credential: string;
@@ -17,6 +20,13 @@ export interface ImageProviderRequest {
     referenceImages?: File[];
     maskImage?: File | Blob | null;
     onPartialImage?: (partial: ImageProviderResponse) => void;
+    local?: {
+        originalPrompt: string;
+        sourceDimensions?: { width: number; height: number };
+        options?: LocalImageOptions;
+        replay?: LocalImageReplay;
+        reasoning?: LocalReasoningConfig;
+    };
 }
 
 export interface ImageProviderResponse {
@@ -28,11 +38,13 @@ export interface ImageProviderResponse {
     usage?: unknown;
     usageScope?: 'result' | 'request';
     usageImageCount?: number;
+    localRun?: LocalImageRun;
 }
 
 export interface ImageProvider {
     generate(request: ImageProviderRequest): Promise<ImageProviderResponse[]>;
     edit(request: ImageProviderRequest): Promise<ImageProviderResponse>;
+    decompose?(input: DecomposeImageInput): Promise<DecomposeImageResult>;
 }
 
 export type ImageProviderRegistry = Partial<Record<Provider, ImageProvider>>;

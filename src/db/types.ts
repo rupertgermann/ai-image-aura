@@ -1,8 +1,12 @@
+import type { LocalImageRun } from '../local-images/LocalImageRun';
+
 export interface ActualImageParameters {
     revisedPrompt?: string;
     size?: string;
     quality?: string;
     elapsedMs?: number;
+    localRun?: LocalImageRun;
+    localEdit?: LocalImageRun;
 }
 
 export type ApiCostKind = 'image-generation' | 'image-edit' | 'reasoning';
