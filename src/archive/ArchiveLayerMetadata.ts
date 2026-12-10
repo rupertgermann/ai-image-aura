@@ -8,6 +8,7 @@ import {
     type ArchiveSvgLayer,
     type ArchiveTextLayer,
 } from '../db/types';
+import { validateLayerContentSize, validateTextLayerFontSize } from '../editor/layerContent';
 
 type ArchiveRasterLayerMetadata = Omit<ArchiveRasterLayer, 'assetUrl'>;
 type ArchiveSvgLayerMetadata = Omit<ArchiveSvgLayer, 'svgSource'>;
@@ -27,13 +28,17 @@ export function parseLayerStackMetadata<Layer>(
         throw new Error('Invalid archive layer stack');
     }
 
+    const layerIds = new Set<string>();
     return {
         canvasWidth: requireNumber(value.canvasWidth, 'layer stack canvasWidth'),
         canvasHeight: requireNumber(value.canvasHeight, 'layer stack canvasHeight'),
         adjustments: parseAdjustments(value.adjustments, 'composition'),
         layers: value.layers.map((entry, index) => {
             if (!isRecord(entry)) throw new Error('Invalid archive layer entry');
-            return withAsset(parseLayerMetadata(entry, index, allowLegacyRasterDefaults), entry);
+            const metadata = parseLayerMetadata(entry, index, allowLegacyRasterDefaults);
+            if (layerIds.has(metadata.id)) throw new Error('Duplicate layer ID "' + metadata.id + '".');
+            layerIds.add(metadata.id);
+            return withAsset(metadata, entry);
         }),
     };
 }
@@ -67,8 +72,8 @@ function parseLayerMetadata(value: Record<string, unknown>, index: number, allow
         name: requireString(legacy ? value.name ?? (index === 0 ? 'Base' : `Layer ${index + 1}`) : value.name, 'layer name'),
         x: requireNumber(value.x, 'layer x'),
         y: requireNumber(value.y, 'layer y'),
-        width: requireNumber(value.width, 'layer width', raster ? undefined : Number.MIN_VALUE),
-        height: requireNumber(value.height, 'layer height', raster ? undefined : Number.MIN_VALUE),
+        width: requireNumber(value.width, 'layer width'),
+        height: requireNumber(value.height, 'layer height'),
         rotation: requireNumber(legacy ? value.rotation ?? 0 : value.rotation, 'layer rotation'),
         opacity: requireNumber(legacy ? value.opacity ?? 1 : value.opacity, 'layer opacity'),
         blendMode: isLayerBlendMode(value.blendMode) ? value.blendMode : 'normal',
@@ -76,14 +81,16 @@ function parseLayerMetadata(value: Record<string, unknown>, index: number, allow
         locked: requireBoolean(legacy ? value.locked ?? (kind === 'base') : value.locked, 'layer locked'),
         ...(adjustments && { adjustments }),
     };
+    if (!raster) validateLayerContentSize(common);
 
     if (kind === 'text') {
         const font = ARCHIVE_LAYER_FONTS.find((option) => option === value.font);
         if (!font) throw new Error('Invalid layer font');
+        const fontSize = requireNumber(value.fontSize, 'layer fontSize');
+        validateTextLayerFontSize(fontSize);
         return {
-            ...common, kind, font,
+            ...common, kind, font, fontSize,
             text: requireString(value.text, 'layer text'),
-            fontSize: requireNumber(value.fontSize, 'layer fontSize', Number.MIN_VALUE),
             color: requireHexColor(value.color, 'layer color'),
         };
     }
@@ -102,7 +109,7 @@ function parseLayerMetadata(value: Record<string, unknown>, index: number, allow
     return { ...common, kind };
 }
 
-function parseAdjustments(value: unknown, target: 'composition' | 'layer'): ArchiveLayerStack['adjustments'] {
+export function parseAdjustments(value: unknown, target: 'composition' | 'layer'): ArchiveLayerStack['adjustments'] {
     if (value == null) return undefined;
     if (!isRecord(value)) throw new Error(`Invalid ${target} adjustments`);
     const { brightness, contrast, saturation, filter } = value;

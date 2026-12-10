@@ -240,9 +240,9 @@ function CanvasLayerImage({
     );
 }
 
-type PreparedLayers = ReadonlyMap<string, { layer: ArchiveLayer; drawable: LayerDrawable }>;
+type LayerContentById<Drawable> = Map<string, { layer: ArchiveLayer; drawable: Drawable }>;
 
-function getPreparedDrawable(prepared: PreparedLayers, layer: ArchiveLayer) {
+function getPreparedDrawable<Drawable>(prepared: LayerContentById<Drawable>, layer: ArchiveLayer) {
     const entry = prepared.get(layer.id);
     return entry && hasSameLayerContent(entry.layer, layer) ? entry.drawable : undefined;
 }
@@ -251,34 +251,39 @@ function usePreparedLayerContent(
     layerStack: ArchiveLayerStack,
     onContentStatusChange: EditorCanvasProps['onContentStatusChange'],
 ) {
-    const [prepared, setPrepared] = useState<PreparedLayers>(new Map());
-    const previous = useRef(prepared);
+    const [prepared, setPrepared] = useState<LayerContentById<LayerDrawable>>(new Map());
+    const requests = useRef<LayerContentById<Promise<LayerDrawable>>>(new Map());
 
     useEffect(() => {
         let cancelled = false;
         const visibleLayers = layerStack.layers.filter((layer) => layer.visible);
-        const artwork = visibleLayers.map((layer) =>
-            getPreparedDrawable(previous.current, layer) ?? prepareLayerContent(layer),
-        );
-        void Promise.allSettled(artwork).then((results) => {
+        const artwork = visibleLayers.map((layer) => ({
+            layer,
+            drawable: getPreparedDrawable(requests.current, layer) ?? prepareLayerContent(layer),
+        }));
+        requests.current = new Map(artwork.map((entry) => [entry.layer.id, entry]));
+        void Promise.allSettled(artwork.map((entry) => entry.drawable)).then((results) => {
             if (cancelled) return;
 
-            const next = new Map<string, { layer: ArchiveLayer; drawable: LayerDrawable }>();
+            const next: LayerContentById<LayerDrawable> = new Map();
             let error: string | null = null;
             results.forEach((result, index) => {
                 const layer = visibleLayers[index];
                 if (result.status === 'fulfilled') {
                     next.set(layer.id, { layer, drawable: result.value });
                 } else {
+                    requests.current.delete(layer.id);
                     error ??= result.reason instanceof Error ? result.reason.message : 'Layer artwork could not be loaded.';
                 }
             });
-            previous.current = next;
             setPrepared(next);
             onContentStatusChange?.(layerStack, { ready: error === null, error });
         });
 
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            onContentStatusChange?.(layerStack, { ready: false, error: null });
+        };
     }, [layerStack, onContentStatusChange]);
 
     return prepared;

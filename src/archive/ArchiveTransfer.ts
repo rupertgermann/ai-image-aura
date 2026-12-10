@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import type { ArchiveStore } from './ArchiveStore';
 import { isRasterLayer, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack } from '../db/types';
+import { prepareLayerContent } from '../editor/layerContent';
 import { validateSvgLayerSource } from '../editor/svgLayerSource';
 import type { LineageStep } from '../lineage/types';
 import { lineageStore, type LineageStore } from '../lineage/LineageStore';
@@ -324,19 +325,20 @@ async function readZipSvgSources(zip: JSZip, images: ArchiveManifestImage[]): Pr
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     for (const image of images) {
         for (const layer of image.layerStack?.layers ?? []) {
-            if (layer.kind !== 'svg' || sources.has(layer.assetFileName)) continue;
-            const file = zip.file(layer.assetFileName);
-            if (!file) continue;
-
-            const bytes = await file.async('uint8array');
-            let source: string;
-            try {
-                source = decoder.decode(bytes);
-            } catch {
-                throw new Error(`Invalid SVG layer source in ${layer.assetFileName}. Expected UTF-8.`);
+            if (layer.kind !== 'svg') continue;
+            let source = sources.get(layer.assetFileName);
+            if (source === undefined) {
+                const file = zip.file(layer.assetFileName);
+                if (!file) continue;
+                const bytes = await file.async('uint8array');
+                try {
+                    source = decoder.decode(bytes);
+                } catch {
+                    throw new Error(`Invalid SVG layer source in ${layer.assetFileName}. Expected UTF-8.`);
+                }
+                sources.set(layer.assetFileName, source);
             }
-            validateSvgLayerSource(source);
-            sources.set(layer.assetFileName, source);
+            await prepareLayerContent({ ...layer, svgSource: source });
         }
     }
     return sources;
@@ -374,6 +376,8 @@ async function importLayerStack(
         }
         missingAssetFiles.push(assetFileName);
     }
+
+    if (!layers.some((layer) => layer.kind === 'base')) return undefined;
 
     return {
         canvasWidth: layerStack.canvasWidth,

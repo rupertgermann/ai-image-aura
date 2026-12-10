@@ -4,7 +4,7 @@ const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 const XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink';
 
 const staticElements = new Set(
-    'svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc clipPath mask pattern linearGradient radialGradient stop marker'.split(' '),
+    'svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath title desc clipPath mask pattern linearGradient radialGradient stop marker style'.split(' '),
 );
 const referencingElements = new Set(['use', 'textPath', 'linearGradient', 'radialGradient', 'pattern']);
 const presentationAttributes = new Set((
@@ -30,6 +30,7 @@ const absoluteUnits: Readonly<Record<string, number>> = {
     px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16,
 };
 const viewportLength = new RegExp('^(' + svgNumber + ')(px|in|cm|mm|q|pt|pc|%)?$', 'i');
+const simpleStyleSelectors = /^[.#]?[a-z_][\w-]*(?:\s*,\s*[.#]?[a-z_][\w-]*)*$/i;
 
 export function validateSvgLayerSource(source: string): { width: number; height: number } {
     return parseSvgLayerSource(source).size;
@@ -76,6 +77,10 @@ function parseSvgLayerSource(source: string) {
         for (const attribute of Array.from(element.attributes)) {
             validateSvgAttribute(element, attribute, references);
         }
+        if (element.localName === 'style') {
+            if (element.childElementCount > 0) throw new Error('Unsupported SVG stylesheet content.');
+            validateSvgStylesheet(element.textContent, references);
+        }
     }
 
     for (const reference of references) {
@@ -97,23 +102,40 @@ function validateSvgAttribute(element: Element, attribute: Attr, references: Set
         return;
     }
     if (namespaceURI === null && name === 'style') {
-        for (const part of value.split(';')) {
-            if (!part.trim()) continue;
-            const colon = part.indexOf(':');
-            const property = part.slice(0, colon).trim().toLowerCase();
-            if (colon < 0 || !presentationAttributes.has(property)) {
-                throw new Error('Unsupported SVG style property "' + property + '".');
-            }
-            validatePresentationValue(property, part.slice(colon + 1), references);
-        }
+        validateSvgDeclarations(value, references);
         return;
     }
+    if (namespaceURI === null && name === 'type' && element.localName === 'style' && value === 'text/css') return;
     if (namespaceURI === null && presentationAttributes.has(name)) {
         validatePresentationValue(name, value, references);
         return;
     }
     if (namespaceURI !== null || !geometryAttributes.has(name)) {
         throw new Error('Unsupported SVG attribute "' + name + '".');
+    }
+}
+
+function validateSvgStylesheet(stylesheet: string, references: Set<string>) {
+    const rules = stylesheet.trim().split('}');
+    if (rules.pop() !== '') throw new Error('Unsupported SVG stylesheet syntax.');
+    for (const rule of rules) {
+        const [selectors, declarations, extra] = rule.split('{');
+        if (declarations === undefined || extra !== undefined || !simpleStyleSelectors.test(selectors.trim())) {
+            throw new Error('Unsupported SVG style selector.');
+        }
+        validateSvgDeclarations(declarations, references);
+    }
+}
+
+function validateSvgDeclarations(value: string, references: Set<string>) {
+    for (const part of value.split(';')) {
+        if (!part.trim()) continue;
+        const colon = part.indexOf(':');
+        const property = part.slice(0, colon).trim().toLowerCase();
+        if (colon < 0 || !presentationAttributes.has(property)) {
+            throw new Error('Unsupported SVG style property "' + property + '".');
+        }
+        validatePresentationValue(property, part.slice(colon + 1), references);
     }
 }
 

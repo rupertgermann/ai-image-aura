@@ -3,7 +3,7 @@ import type { ArchiveImage, ArchiveLayerBlendMode, ArchiveShapeLayer, ArchiveSvg
 import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
 import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
 import { fileToDataURL } from '../utils/file';
-import { prepareLayerContent } from './layerContent';
+import { hasSameLayerContent, prepareLayerContent } from './layerContent';
 import { validateSvgLayerSource } from './svgLayerSource';
 import {
     addShapeLayer,
@@ -82,9 +82,10 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
     const referenceCollection = useReferenceImageCollection({ initialDataUrls: draft?.references ?? image?.references });
     const replaceReferenceDataUrls = referenceCollection.replaceWithDataUrls;
     const makeId = useCallback(() => crypto.randomUUID(), []);
-    const stackChanged = useMemo(() => JSON.stringify(draft?.layerStack) !== JSON.stringify(savedDraft?.layerStack), [draft?.layerStack, savedDraft?.layerStack]);
-    const referencesChanged = useMemo(() => JSON.stringify(draft?.references) !== JSON.stringify(savedDraft?.references), [draft?.references, savedDraft?.references]);
-    const isDirty = !draftLoading && !!draft && !!savedDraft && (stackChanged || referencesChanged || JSON.stringify(draft.adjustments) !== JSON.stringify(savedDraft.adjustments));
+    const stackChanged = useMemo(() => !equalLayerStacks(draft?.layerStack, savedDraft?.layerStack), [draft?.layerStack, savedDraft?.layerStack]);
+    const referencesChanged = useMemo(() => !equalReferences(draft?.references ?? [], savedDraft?.references ?? []), [draft?.references, savedDraft?.references]);
+    const isDirty = !draftLoading && !!draft && !!savedDraft
+        && (stackChanged || referencesChanged || !equalAdjustments(draft.adjustments, savedDraft.adjustments));
     const effectLayer = draft?.selectedLayerIds.length === 1
         ? draft.layerStack.layers.find((layer) => layer.id === draft.primarySelectedLayerId)
         : undefined;
@@ -423,13 +424,33 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
 }
 
 export function equalReferences(first: readonly string[], second: readonly string[]) {
-    return first.length === second.length && first.every((reference, index) => reference === second[index]);
+    return first === second || (first.length === second.length && first.every((reference, index) => reference === second[index]));
+}
+
+function equalLayerStacks(first: EditorDraft['layerStack'] | undefined, second: EditorDraft['layerStack'] | undefined) {
+    if (first === second) return true;
+    if (!first || !second || first.canvasWidth !== second.canvasWidth || first.canvasHeight !== second.canvasHeight
+        || !equalAdjustments(first.adjustments, second.adjustments) || first.layers.length !== second.layers.length) return false;
+
+    return first.layers.every((layer, index) => {
+        const other = second.layers[index];
+        return layer === other || (layer.id === other.id && layer.kind === other.kind && layer.name === other.name
+            && layer.x === other.x && layer.y === other.y && layer.width === other.width && layer.height === other.height
+            && layer.rotation === other.rotation && layer.opacity === other.opacity && layer.blendMode === other.blendMode
+            && layer.visible === other.visible && layer.locked === other.locked
+            && equalAdjustments(layer.adjustments, other.adjustments) && hasSameLayerContent(layer, other));
+    });
+}
+
+function equalAdjustments(first: EditorAdjustments | undefined, second: EditorAdjustments | undefined) {
+    return first === second || (!!first && !!second && first.brightness === second.brightness
+        && first.contrast === second.contrast && first.saturation === second.saturation && first.filter === second.filter);
 }
 
 async function prepareSvgUpload(file: File, layerStack: EditorDraft['layerStack'], id: string): Promise<ArchiveSvgLayer> {
     const name = file.name || 'SVG layer';
     try {
-        const svgSource = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+        const svgSource = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
         const size = validateSvgLayerSource(svgSource);
         const layer = createSvgLayer(layerStack, { id, name, svgSource, size });
         await prepareLayerContent(layer);

@@ -553,7 +553,7 @@ const EditorView: React.FC<EditorViewProps> = ({
 
             <div className="editor-grid">
                 <div className="canvas-area glass-panel" inert={draftLoading || aiLoading || saving}>
-                    {layerStack && (
+                    {isActive && layerStack && (
                         <EditorCanvas
                             layerStack={layerStack}
                             adjustments={adjustments}

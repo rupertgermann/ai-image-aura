@@ -6,9 +6,6 @@ type TextStyle = Pick<ArchiveTextLayer, 'text' | 'font' | 'fontSize'>;
 
 const maxDrawableEdge = 16_384;
 const maxDrawablePixels = 16_777_216;
-const recentContentLimit = 12;
-// Keep at most one prepared version per recent layer, regardless of undo history.
-const recentContent = new Map<string, { layer: ArchiveLayer; drawable: Promise<LayerDrawable> }>();
 
 let measurementContext: CanvasRenderingContext2D | undefined;
 
@@ -28,6 +25,12 @@ export function validateLayerContentSize(size: Pick<ArchiveLayer, 'width' | 'hei
     return { width, height };
 }
 
+export function validateTextLayerFontSize(fontSize: number) {
+    if (!Number.isFinite(fontSize) || fontSize <= 0 || fontSize > maxDrawableEdge) {
+        throw new Error('Font size exceeds the supported range.');
+    }
+}
+
 export function hasSameLayerContent(previous: ArchiveLayer, current: ArchiveLayer): boolean {
     if (previous === current) return true;
     if (isRasterLayer(previous)) return isRasterLayer(current) && previous.assetUrl === current.assetUrl;
@@ -45,25 +48,13 @@ export function hasSameLayerContent(previous: ArchiveLayer, current: ArchiveLaye
     }
 }
 
-export function prepareLayerContent(layer: ArchiveLayer): Promise<LayerDrawable> {
-    const cached = recentContent.get(layer.id);
-    recentContent.delete(layer.id);
-    if (cached && hasSameLayerContent(cached.layer, layer)) {
-        recentContent.set(layer.id, cached);
-        return cached.drawable;
-    }
-
-    const drawable = drawLayerContent(layer).catch((error: unknown) => {
-        if (recentContent.get(layer.id)?.drawable === drawable) recentContent.delete(layer.id);
+export async function prepareLayerContent(layer: ArchiveLayer): Promise<LayerDrawable> {
+    try {
+        return await drawLayerContent(layer);
+    } catch (error: unknown) {
         const reason = error instanceof Error ? error.message : 'Artwork could not be loaded.';
         throw new Error('Could not render layer "' + layer.name + '". ' + reason, { cause: error });
-    });
-    recentContent.set(layer.id, { layer, drawable });
-    if (recentContent.size > recentContentLimit) {
-        const oldestId = recentContent.keys().next().value;
-        if (oldestId !== undefined) recentContent.delete(oldestId);
     }
-    return drawable;
 }
 
 async function drawLayerContent(layer: ArchiveLayer): Promise<LayerDrawable> {
@@ -97,9 +88,7 @@ async function drawLayerContent(layer: ArchiveLayer): Promise<LayerDrawable> {
 }
 
 function layoutText(context: CanvasRenderingContext2D, { text, font, fontSize }: TextStyle) {
-    if (!Number.isFinite(fontSize) || fontSize <= 0 || fontSize > maxDrawableEdge) {
-        throw new Error('Font size exceeds the supported range.');
-    }
+    validateTextLayerFontSize(fontSize);
     context.font = String(fontSize) + 'px ' + font;
     context.textAlign = 'left';
     context.textBaseline = 'alphabetic';
