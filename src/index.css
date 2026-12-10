@@ -18,6 +18,7 @@
     --color-powder: #eeeee8;
     --color-muted-sage: #d7cdb8;
     --color-amber-glow: #ff6c2f;
+    --color-amber-light: #ff9a6e;
     --color-status-ok: #3c7051;
     --color-status-warning: #876017;
     --color-status-error: #9c4638;
@@ -101,7 +102,7 @@
     --color-powder: #30352d;
     --color-muted-sage: #514c3f;
     --color-control-border: #8b9281;
-    --color-accent-text: #ff9a6e;
+    --color-accent-text: var(--color-amber-light);
     --color-status-ok: #9bbda2;
     --color-status-warning: #cfa967;
     --color-status-error: #d59282;
@@ -2228,12 +2229,12 @@ textarea.aura-input {
     line-height: var(--leading-caption);
 }
 
-.settings-toggle-row input {
+.settings-toggle-row input[type="checkbox"] {
     flex: 0 0 auto;
     width: 18px;
     height: 18px;
     margin: 0;
-    accent-color: var(--color-accent-text);
+    accent-color: var(--color-amber-light);
 }
 
 .spin {
