@@ -153,7 +153,7 @@ async function requireLocalMaskSupport({ serverUrl, model, fetchImpl, redirect }
         throw new Error(`The local image server reports ${IMAGE_MODEL_REGISTRY[conflictingModel].label}, but ${model.label} is selected. Check your local server URL and llama-swap model routing.`);
     }
     if (unidentifiedModelSupportsMasks) return;
-    throw new Error(`Painted masks for ${model.label} require the stable-diffusion.cpp server from scripts/qwen-sd-server.sh. Check your local server URL and llama-swap model routing.`);
+    throw new Error(`Painted masks for ${model.label} require the stable-diffusion.cpp server from scripts/local-image-server.sh. Check your local server URL and llama-swap model routing.`);
 }
 
 function identifyLocalCheckpoint(capabilities: object) {

@@ -2107,6 +2107,14 @@ textarea.aura-input {
     font-weight: var(--font-weight-medium);
 }
 
+.settings-message p + p {
+    margin-block-start: var(--spacing-8);
+}
+
+.settings-message a {
+    color: var(--color-accent-text);
+}
+
 .modal-icon {
     width: 48px;
     height: 48px;

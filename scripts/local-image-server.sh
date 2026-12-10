@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Set up, run, and smoke-test local stable-diffusion.cpp image servers for AURA.
 #
-#   scripts/qwen-sd-server.sh setup [variant...]  # build sd-server + llama-swap, download weights (default: all variants)
-#   scripts/qwen-sd-server.sh serve               # llama-swap on :1234 routing qwen-image-2.1 and flux-2-klein-4b (recommended)
-#   scripts/qwen-sd-server.sh start [variant]     # a single sd-server on :1234 (default: turbo)
-#   scripts/qwen-sd-server.sh test [model-id]     # smoke-test the endpoints AURA uses (default: qwen-image-2.1)
+#   scripts/local-image-server.sh setup [variant...]  # build sd-server + llama-swap, download weights (default: all variants)
+#   scripts/local-image-server.sh serve               # llama-swap on :1234 routing qwen-image-2.1 and flux-2-klein-4b (recommended)
+#   scripts/local-image-server.sh start [variant]     # a single sd-server on :1234 (default: turbo)
+#   scripts/local-image-server.sh test [model-id]     # smoke-test the endpoints AURA uses (default: qwen-image-2.1)
 #
 # Variants:
 #   qwen    Qwen Image 2.1 base      20 steps, CFG 6  (~13 min per 1K image on Apple Silicon)

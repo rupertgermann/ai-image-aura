@@ -325,8 +325,28 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                         {connection.status === 'connected'
                             ? `Connected. ${connection.modelIds.length ? `Model IDs: ${connection.modelIds.join(', ')}` : 'No model IDs reported.'}`
                             : connection.status === 'http-error'
-                                ? `Local server returned HTTP ${connection.httpStatus}.`
-                                : `Could not reach the local server at ${connection.url}.`}
+                                ? (
+                                    <p>
+                                        Local server returned HTTP {connection.httpStatus}. Check that <strong>Server URL</strong> points to your local image server
+                                        and that <code>/v1/models</code> returns its model list.
+                                    </p>
+                                ) : (
+                                    <>
+                                        <p>Could not reach the local server at <code>{connection.url}</code>.</p>
+                                        <p>
+                                            Run <code>scripts/local-image-server.sh serve</code> from the AURA checkout.
+                                            Check the host and port in <strong>Server URL</strong>, save any changes, then select <strong>Test connection</strong> again.
+                                        </p>
+                                        <a
+                                            className="inline-link"
+                                            href="https://github.com/rupertgermann/ai-image-aura/blob/main/README.md#local-image-server-qwen-image-21--flux2-klein-4b"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                        >
+                                            First-time setup and port settings
+                                        </a>
+                                    </>
+                                )}
                     </SettingsMessage>
                 )}
             </Presence>

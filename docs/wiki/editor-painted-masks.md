@@ -12,14 +12,14 @@ On 2026-11-29, direct-server tests on both configured checkpoints showed that mo
 
 ## Isolated Editor verification prepared on 2026-11-29
 
-From the #214 worktree, install its own dependencies with `npm ci --ignore-scripts` and install Chromium with `npx playwright install chromium`. Playwright starts its own Vite server on loopback port 5183 with fresh browser storage. For the local test, start a dedicated llama-swap on another free loopback port. Point `SD_HOME` at a temporary install directory so `serve` writes a separate `llama-swap.yaml`. An existing pinned installation can supply read-only links to its weights and binaries. [Server launcher at 11e4fcfe](https://github.com/rupertgermann/ai-image-aura/blob/11e4fcfe5f7f359e32b516ab83d0f77053ac4da2/scripts/qwen-sd-server.sh#L184-L206)
+In the test worktree, install dependencies with `npm ci --ignore-scripts` and Chromium with `npx playwright install chromium`. Playwright starts its own Vite server on loopback port 5183 with fresh browser storage. For the local test, start a dedicated llama-swap on another free loopback port. Point `SD_HOME` at a temporary install directory so `serve` writes a separate `llama-swap.yaml`. An existing pinned installation can supply read-only links to its weights and binaries. [Server launcher at 11e4fcfe](https://github.com/rupertgermann/ai-image-aura/blob/11e4fcfe5f7f359e32b516ab83d0f77053ac4da2/scripts/qwen-sd-server.sh#L184-L206)
 
 ```sh
 aura_mask_sd_home="$(mktemp -d /tmp/aura-mask-sd.XXXXXX)"
 ln -s "$HOME/sd-cpp/stable-diffusion.cpp" "$aura_mask_sd_home/stable-diffusion.cpp"
 ln -s "$HOME/sd-cpp/models" "$aura_mask_sd_home/models"
 ln -s "$HOME/sd-cpp/bin" "$aura_mask_sd_home/bin"
-SD_HOME="$aura_mask_sd_home" SD_HOST=127.0.0.1 SD_PORT=12614 QWEN_VARIANT=turbo scripts/qwen-sd-server.sh serve
+SD_HOME="$aura_mask_sd_home" SD_HOST=127.0.0.1 SD_PORT=12614 QWEN_VARIANT=turbo scripts/local-image-server.sh serve
 ```
 
 In a second terminal in the same worktree, run the local cases against that proxy. For a separate OpenAI run, set `AURA_E2E_OPENAI_API_KEY_FILE` to a private credential file outside the worktree. The live cases use a synthetic image and send two requests per enabled model, one edit and one replay.
