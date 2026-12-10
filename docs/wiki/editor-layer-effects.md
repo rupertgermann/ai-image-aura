@@ -26,3 +26,5 @@ npm ci --ignore-scripts
 npx playwright install chromium
 npm run test:e2e -- e2e/editor-layer-effects.spec.ts --output=/tmp/aura-layer-effects-e2e
 ```
+
+The 2026-12-10 entry for #234 records how editable text, shapes, and SVG artwork reused this effect order. [Editor text, shape, and SVG layers](editor-layer-types.md)
