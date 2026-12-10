@@ -390,8 +390,8 @@ footer a.mono { text-transform: none; text-decoration: underline; }
 
   <section class="stats">
     <div class="wrap">
-      <div class="stat"><b>5</b><span>Image models, hosted or local</span></div>
-      <div class="stat"><b>0</b><span>Accounts or servers to set up</span></div>
+      <div class="stat"><b>12</b><span>Image model integrations</span></div>
+      <div class="stat"><b>0</b><span>AURA accounts required</span></div>
       <div class="stat"><b>4K</b><span>Output with Nano Banana Pro</span></div>
       <div class="stat"><b>MIT</b><span>Free and open source</span></div>
     </div>
@@ -722,7 +722,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <li>The best-scoring result becomes the main output. Every iteration keeps its lineage and actual parameters.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Run fully locally</span><ul>
-          <li>Pair FLUX.2 klein 4B or Qwen Image 2.1 with a vision model from Ollama or LM Studio to run Autopilot without an API key.</li>
+          <li>Pair a local image model with a vision model from Ollama, LM Studio, or a compatible local server to run without a hosted API key.</li>
           <li><a href="https://github.com/rupertgermann/ai-image-aura#local-autopilot">Set up local Autopilot</a></li>
         </ul></div>
       </div>
@@ -818,10 +818,31 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <ul>
             <li><b>OpenAI</b>GPT Image 2.6 Flare, GPT Image 2.6 Sunburst</li>
             <li><b>Google</b>Nano Banana Pro</li>
-            <li><b>Local image models</b>Qwen Image 2.1 and FLUX.2 klein 4B on <code>sd-server</code>.</li>
-            <li><b>Local reasoning</b>Vision models from Ollama or LM Studio.</li>
+            <li><b>Local image models</b>Use a compatible server for generation, reference edits, or layer decomposition.</li>
+            <li><b>Local reasoning</b>Vision models from Ollama, LM Studio, or a compatible server.</li>
           </ul>
         </div>
+      </div>
+
+      <div class="sub reveal">
+        <h3>Local model routes</h3>
+        <p>Install the weights and runtime for the workflows you need. The guide lists hardware, licenses, and real-weight verification. <a href="https://github.com/rupertgermann/ai-image-aura/blob/main/docs/local-image-server.md">Set up the local image server</a></p>
+      </div>
+      <div class="panel matrix reveal">
+        <table>
+          <thead><tr><th>Route</th><th>Workflows</th></tr></thead>
+          <tbody>
+            <tr><td><code>qwen-image-2.1</code><span>Qwen Image 2.1</span></td><td>Text, ordered references, painted masks, and RGBA output.</td></tr>
+            <tr><td><code>flux-2-klein-4b</code><span>FLUX.2 klein 4B</span></td><td>Text, ordered references, painted masks, and original Archive replay.</td></tr>
+            <tr><td><code>z-image-turbo</code><span>Z-Image-Turbo</span></td><td>Text-to-image in Generate and Autopilot.</td></tr>
+            <tr><td><code>krea-2-turbo</code><span>Krea 2 Turbo</span></td><td>Text-to-image in Generate and Autopilot with authorized weights.</td></tr>
+            <tr><td><code>moss-image-sft</code><span>MOSS-Image-SFT</span></td><td>Text-to-image and structured layouts with positioned lettering and objects.</td></tr>
+            <tr><td><code>flux-3-image-klein</code><span>FLUX 3 Image Klein</span></td><td>Local prompt expansion and reference edits with ordered images.</td></tr>
+            <tr><td><code>minimax-h3-image</code><span>MiniMax-H3-Image</span></td><td>Text-to-image and local edits with ordered references. Supply the weights during setup.</td></tr>
+            <tr><td><code>ideogram-4.6-dev</code><span>Ideogram 4.6 dev</span></td><td>Screened native text and reference edits. The BF16 and NF4 adapters add Magic Prompt and Snapback. BF16 also supports compatible image LoRAs.</td></tr>
+            <tr><td><code>qwen-image-layered</code><span>Qwen-Image-Layered</span></td><td>Separate a raster layer or the visible composition into editable RGBA layers in the Editor.</td></tr>
+          </tbody>
+        </table>
       </div>
 
       <div class="sub reveal">
@@ -850,7 +871,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <tbody>
             <tr><td>OpenAI</td><td><code>POST /v1/images/generations</code>, streaming partial previews for single images</td><td><code>POST /v1/images/edits</code>, with the painted mask where supported</td><td><code>POST /v1/responses</code></td></tr>
             <tr><td>Google</td><td>Gemini <code>generateContent</code>, one parallel request per batch image</td><td>Gemini <code>generateContent</code> with inline image parts</td><td>Gemini <code>generateContent</code></td></tr>
-            <tr><td>Local image server<span>sd-server</span></td><td><code>POST /v1/images/generations</code>, the whole batch in one call</td><td><code>POST /v1/images/edits</code></td><td>—</td></tr>
+            <tr><td>Local image server<span>sd-server or Ideogram adapter</span></td><td><code>POST /v1/images/generations</code></td><td><code>POST /v1/images/edits</code> or native async jobs for supported requests</td><td>—</td></tr>
             <tr><td>Local reasoning<span>Ollama or LM Studio</span></td><td>—</td><td>—</td><td><code>POST /v1/chat/completions</code></td></tr>
           </tbody>
         </table>
@@ -863,13 +884,13 @@ footer a.mono { text-transform: none; text-decoration: underline; }
         </ul></div>
         <div class="reveal"><span class="mono">Honest numbers</span><ul>
           <li>Local image and reasoning calls have no API charge. Autopilot totals include any hosted calls you select.</li>
-          <li>Actual parameters hold only what the provider reported or AURA measured. Qwen runs record elapsed time only.</li>
+          <li>Actual parameters use values the provider reports or AURA measures. Local replay retains the runtime, revision, caption, and seed when available.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Settings</span><ul>
           <li>Save OpenAI and Google keys with masked entry and a saved status. Clear the field and save to remove one.</li>
-          <li>Test the local server URL. It lists the reported model IDs, or explains the HTTP or connection error.</li>
+          <li>Test the local server URL to see its reported model IDs, runtime, and available operations.</li>
           <li>Use <strong>Test connection</strong> in Local reasoning to discover models. The dropdown filters to vision models when the server reports their capabilities.</li>
-          <li>Models become available as soon as their key or server URL is saved.</li>
+          <li>Save a hosted key to enable its models. The local model picker uses ready routes from the configured server.</li>
           <li>Desktop notifications when a background run finishes, with a status that flags unsupported browsers and insecure pages.</li>
           <li>A collapsible navigation rail and a light or dark theme that survives reloads.</li>
         </ul></div>

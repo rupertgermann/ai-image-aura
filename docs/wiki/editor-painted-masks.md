@@ -50,3 +50,5 @@ On 2026-11-29, three targeted Chromium cases passed with stubbed provider respon
 The baseline live GPT Image 2.6 Flare edit and replay saved successfully with byte-identical masks. The edit changed 622,211 of 1,009,792 pixels outside the mask, and the replay changed 1,009,790 of 1,009,792.
 
 After Rupert requested exact hosted preservation, local and OpenAI masked transforms shared the clipped overlay, the guard against the Soft filter, and saved selected-layer IDs for replay. The live Flare edit and replay saved and reopened with byte-identical masks. Each changed zero of 1,009,792 pixels outside the mask. Inside the mask, the edit changed 38,784 pixels and the replay changed 38,783.
+
+On 2026-12-10, the seven-model milestone repeated the live Qwen and FLUX.2 Editor mask replays. [Local image model verification](local-image-models.md).

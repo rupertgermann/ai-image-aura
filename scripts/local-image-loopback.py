@@ -55,9 +55,9 @@ def unused_port():
 
 
 def model_ports(count, avoid):
-    # llama-swap assigns consecutive model ports from startPort.
+    # Keep llama-swap's consecutive model ports below the usual ephemeral port range.
     for _ in range(50):
-        first = 20000 + secrets.randbelow(45000 - count)
+        first = 20000 + secrets.randbelow(10000 - count)
         ports = range(first, first + count)
         if avoid in ports:
             continue
@@ -394,7 +394,8 @@ class Smoke:
             self.record('capabilities', self.json_call(prefix + '/sdcpp/v1/capabilities'))
             self.decompose(prefix)
         else:
-            size = tuple(int(side) for side in os.environ.get('SD_TEST_SIZE', '1024x1024').split('x'))
+            default_size = '1216x832' if self.model == 'moss-image-sft' else '1024x1024'
+            size = tuple(int(side) for side in os.environ.get('SD_TEST_SIZE', default_size).split('x'))
             prompts = {
                 'z-image-turbo': 'A clean front-facing museum sign. Print exactly GARDEN on the first line and 花园 on the second line. White paper with large black text.',
                 'krea-2-turbo': 'Vintage travel poster with textured red and orange ink, a mountain tram, and a warm paper grain.',

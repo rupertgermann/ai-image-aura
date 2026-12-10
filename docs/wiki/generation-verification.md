@@ -53,4 +53,4 @@ At `d5be3c1097aa6510f1864f29bd535bfd46cd6539`, success meant all 11 checkpoints 
 npm run test:e2e -- e2e/provider-errors.spec.ts e2e/autopilot-failure.spec.ts e2e/generate-save-reload.spec.ts e2e/generate-session-restoration.spec.ts e2e/editor-import-mask.spec.ts e2e/editor-draft-provenance.spec.ts --output=/tmp/aura-generation-e2e
 ```
 
-Related: [generation simplification scope and constraints](generation-simplification.md).
+Related: [generation simplification scope and constraints](generation-simplification.md) · [Local image model verification on 2026-12-10](local-image-models.md).
