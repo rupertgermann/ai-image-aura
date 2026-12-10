@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Presence from '../components/Presence';
 import ProjectLinks from '../components/ProjectLinks';
-import { Key, Save, AlertCircle, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
+import { Key, Save, CheckCircle2, ShieldCheck, Bell, Server } from 'lucide-react';
 import { normalizeLocalServerUrl } from '../app/providerKeys';
 import { normalizeLocalReasoningBaseUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { testLocalReasoningConnection, type LocalReasoningCatalog } from '../autopilot/localReasoningModels';
@@ -97,6 +97,31 @@ const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
     );
 };
+
+const settingsMessages = {
+    ok: { label: 'OK', marker: <circle cx="7" cy="7" r="4" fill="currentColor" stroke="none" /> },
+    warning: { label: 'WARNING', marker: <path d="M7 2 L12 7 L7 12 L2 7 Z" strokeLinejoin="round" /> },
+    error: { label: 'ERROR', marker: <path d="M2.25 2.25h9.5v9.5h-9.5z M4.5 4.5l5 5 M9.5 4.5l-5 5" /> },
+};
+
+function SettingsMessage({ severity, id, children }: {
+    severity: keyof typeof settingsMessages;
+    id?: string;
+    children: React.ReactNode;
+}) {
+    const { label, marker } = settingsMessages[severity];
+    return (
+        <div id={id} className="settings-message" data-severity={severity} role={severity === 'error' ? 'alert' : 'status'}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5">
+                {marker}
+            </svg>
+            <div>
+                <strong className="settings-message-label">{label}</strong>
+                {children}
+            </div>
+        </div>
+    );
+}
 
 type LocalReasoningConnection =
     | { status: 'testing' }
@@ -201,20 +226,21 @@ function LocalReasoningSection({ config, onSave }: {
                         <Save size={18} />
                         {!hasInput && config ? 'Disconnect local reasoning' : 'Save local reasoning'}
                     </button>
-                    {status === 'saved' && <span role="status">{config ? 'Local reasoning settings saved.' : 'Local reasoning disconnected.'}</span>}
                 </div>
-                {connection?.status === 'failed' && <div className="warning-box" role="alert">
-                    <AlertCircle size={16} />{connection.message}
-                </div>}
-                {catalog && <div className={modelIds.length > 0 && catalog.visionVerified ? 'success-box' : 'warning-box'} role="status">
-                    {modelIds.length > 0 && catalog.visionVerified ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-                    <span>{modelIds.length > 0
+                {status === 'saved' && <SettingsMessage severity="ok">
+                    {config ? 'Local reasoning settings saved.' : 'Local reasoning disconnected.'}
+                </SettingsMessage>}
+                {connection?.status === 'failed' && <SettingsMessage severity="error">
+                    {connection.message}
+                </SettingsMessage>}
+                {catalog && <SettingsMessage severity={modelIds.length > 0 && catalog.visionVerified ? 'ok' : 'warning'}>
+                    {modelIds.length > 0
                         ? (catalog.visionVerified ? 'Connected. Vision models loaded.' : 'Connected. Vision support could not be verified.')
-                        : (catalog.visionVerified ? 'Connected. No vision-capable models found.' : 'Connected. No model IDs reported.')}</span>
-                </div>}
-                {invalid && <div id="local-reasoning-error" className="warning-box" role="alert">
-                    <AlertCircle size={16} />Enter a loopback server URL and a vision model ID.
-                </div>}
+                        : (catalog.visionVerified ? 'Connected. No vision-capable models found.' : 'Connected. No model IDs reported.')}
+                </SettingsMessage>}
+                {invalid && <SettingsMessage id="local-reasoning-error" severity="error">
+                    Enter a loopback server URL and a vision model ID.
+                </SettingsMessage>}
             </form>
         </section>
     );
@@ -290,17 +316,20 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                     {testing ? 'Testing…' : 'Test connection'}
                 </button>
             </div>
-            <Presence>{error && <div key="error" id="local-server-url-error" className="warning-box" role="alert"><AlertCircle size={16} />{error}</div>}
-            {connection && (
-                <div key="connection" className={connection.status === 'connected' ? 'success-box' : 'warning-box'} role="status">
-                    {connection.status === 'connected' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-                    <span>{connection.status === 'connected'
-                        ? `Connected. ${connection.modelIds.length ? `Model IDs: ${connection.modelIds.join(', ')}` : 'No model IDs reported.'}`
-                        : connection.status === 'http-error'
-                            ? `Local server returned HTTP ${connection.httpStatus}.`
-                            : `Could not reach the local server at ${connection.url}.`}</span>
-                </div>
-            )}</Presence>
+            <Presence>
+                {error && <SettingsMessage key="error" id="local-server-url-error" severity="error">{error}</SettingsMessage>}
+                {connection && (
+                    <SettingsMessage key="connection" severity={connection.status === 'connected'
+                        ? (connection.modelIds.length ? 'ok' : 'warning')
+                        : 'error'}>
+                        {connection.status === 'connected'
+                            ? `Connected. ${connection.modelIds.length ? `Model IDs: ${connection.modelIds.join(', ')}` : 'No model IDs reported.'}`
+                            : connection.status === 'http-error'
+                                ? `Local server returned HTTP ${connection.httpStatus}.`
+                                : `Could not reach the local server at ${connection.url}.`}
+                    </SettingsMessage>
+                )}
+            </Presence>
         </section>
     );
 };
@@ -369,15 +398,9 @@ const ProviderKeySection: React.FC<ProviderKeySectionProps> = ({
             </div>
 
             <Presence>{!configured ? (
-                <div key="unconfigured" className="warning-box">
-                    <AlertCircle size={16} />
-                    <span>Add a key when you want to use this provider.</span>
-                </div>
+                <SettingsMessage key="unconfigured" severity="warning">Add a key when you want to use this provider.</SettingsMessage>
             ) : (
-                <div key="configured" className="success-box">
-                    <CheckCircle2 size={16} />
-                    <span>Key saved on this device.</span>
-                </div>
+                <SettingsMessage key="configured" severity="ok">Key saved on this device.</SettingsMessage>
             )}</Presence>
         </section>
     );

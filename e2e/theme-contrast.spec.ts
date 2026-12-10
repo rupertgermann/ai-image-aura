@@ -190,3 +190,69 @@ for (const mode of ['light', 'dark'] as const) {
         }
     });
 }
+
+for (const mode of ['light', 'dark'] as const) {
+    test(`${mode} Settings distinguish OK, warning, and error feedback`, async ({ page }, testInfo) => {
+        const imageOrigin = 'http://127.0.0.1:6123';
+        const reasoningOrigin = 'http://127.0.0.1:6143';
+        const headers = { 'access-control-allow-origin': '*' };
+        let imageModelIds: string[] | null = ['qwen-image-2.1'];
+        await page.route(`${imageOrigin}/v1/models`, route => imageModelIds
+            ? route.fulfill({ headers, json: { data: imageModelIds.map(id => ({ id })) } })
+            : route.abort());
+        await page.route(`${reasoningOrigin}/**`, route => new URL(route.request().url()).pathname === '/v1/models'
+            ? route.fulfill({ headers, json: { data: [{ id: 'custom-model' }] } })
+            : route.fulfill({ headers, status: 404 }));
+
+        await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' });
+        await page.goto('/');
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
+
+        const markerColors = new Set<string>();
+        async function checkMessage(message: Locator, label: 'OK' | 'WARNING' | 'ERROR') {
+            const statusLabel = message.getByText(label, { exact: true });
+            await expect(statusLabel).toBeVisible();
+            const marker = message.locator('svg[aria-hidden="true"]');
+            await expect(marker).toBeVisible();
+            await settleAnimations(message);
+            expect(await contrast(marker, 'color'), `${label} marker contrast`).toBeGreaterThanOrEqual(4.5);
+            expect(await contrast(statusLabel, 'color'), `${label} text contrast`).toBeGreaterThanOrEqual(4.5);
+            expect.soft(await contrast(message, 'borderTopColor'), `${label} message border contrast`).toBeGreaterThanOrEqual(3);
+            markerColors.add(await marker.evaluate(element => getComputedStyle(element).color));
+            await message.screenshot({ path: testInfo.outputPath(`${label.toLowerCase()}.png`) });
+        }
+
+        const localServer = page.locator('section').filter({
+            has: page.getByRole('heading', { name: 'Local server (stable-diffusion.cpp)', exact: true }),
+        });
+        await localServer.getByLabel('Server URL', { exact: true }).fill(imageOrigin);
+        await localServer.getByRole('button', { name: 'Save', exact: true }).click();
+        const testImageServer = localServer.getByRole('button', { name: 'Test connection', exact: true });
+        await testImageServer.click();
+        await checkMessage(localServer.getByRole('status').filter({ hasText: 'Model IDs: qwen-image-2.1' }), 'OK');
+
+        imageModelIds = ['', '   '];
+        await testImageServer.click();
+        const missingIds = localServer.getByRole('status').filter({ hasText: 'No model IDs reported.' });
+        await expect(missingIds.getByText('WARNING', { exact: true })).toBeVisible();
+
+        const reasoning = page.getByRole('region', { name: 'Local reasoning (Ollama or LM Studio)' });
+        await reasoning.getByLabel('Reasoning server URL', { exact: true }).fill(reasoningOrigin);
+        await reasoning.getByRole('button', { name: 'Test connection', exact: true }).click();
+        await checkMessage(reasoning.getByRole('status').filter({ hasText: 'Vision support could not be verified' }), 'WARNING');
+
+        imageModelIds = null;
+        await testImageServer.click();
+        await checkMessage(localServer.getByRole('alert').filter({ hasText: 'Could not reach the local server' }), 'ERROR');
+        expect(markerColors.size).toBe(3);
+
+        const provider = page.locator('section').filter({
+            has: page.getByRole('heading', { name: 'OpenAI API Key', exact: true }),
+        });
+        await expect(provider.getByText('WARNING', { exact: true })).toBeVisible();
+        await provider.getByLabel('OpenAI API Key', { exact: true }).fill('synthetic-settings-test');
+        await provider.getByRole('button', { name: 'Save key', exact: true }).click();
+        await expect(provider.getByText('OK', { exact: true })).toBeVisible();
+    });
+}

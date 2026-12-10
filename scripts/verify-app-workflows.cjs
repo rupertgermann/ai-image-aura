@@ -294,7 +294,7 @@ async function settingsAndLayout(browser, imageBase64) {
     await page.getByLabel('Server URL', { exact: true }).fill('http://local-provider.test');
     await local.getByRole('button', { name: 'Save', exact: true }).click();
     await local.getByRole('button', { name: 'Test connection', exact: true }).click();
-    await expect(local.getByRole('status')).toHaveText('Connected. Model IDs: qwen-image-2.1');
+    await expect(local.getByRole('status')).toContainText('Connected. Model IDs: qwen-image-2.1');
     await page.getByRole('checkbox', { name: 'Notify when runs finish in the background' }).check();
     await page.reload();
     await expect(page.getByRole('checkbox', { name: 'Notify when runs finish in the background' })).toBeChecked();
