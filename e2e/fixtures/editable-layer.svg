@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="10 -5 32 32">
+  <title>Étoile · 東京</title>
+  <style>
+    .svg-clip { clip-path: url(#window); }
+    .svg-header { fill: url(#header); }
+  </style>
+  <defs>
+    <linearGradient id="header">
+      <stop stop-color="#214c84"/>
+      <stop offset="1" stop-color="#cedae8"/>
+    </linearGradient>
+    <clipPath id="window">
+      <rect x="10" y="-5" width="32" height="31"/>
+    </clipPath>
+  </defs>
+  <g class="svg-clip">
+    <rect x="10" y="-5" width="32" height="32" fill="#ffffff"/>
+    <rect x="10" y="-5" width="32" height="4" class="svg-header"/>
+    <path d="M17.25 -1h.5v24h-.5z M20.25 -1h.5v24h-.5z M23.25 -1h.5v24h-.5z M26.25 -1h.5v24h-.5z M29.25 -1h.5v24h-.5z M32.25 -1h.5v24h-.5z"/>
+  </g>
+</svg>
