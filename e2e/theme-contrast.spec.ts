@@ -196,9 +196,9 @@ for (const mode of ['light', 'dark'] as const) {
         const imageOrigin = 'http://127.0.0.1:6123';
         const reasoningOrigin = 'http://127.0.0.1:6143';
         const headers = { 'access-control-allow-origin': '*' };
-        let imageServerReachable = true;
-        await page.route(`${imageOrigin}/v1/models`, route => imageServerReachable
-            ? route.fulfill({ headers, json: { data: [{ id: 'qwen-image-2.1' }] } })
+        let imageModelIds: string[] | null = ['qwen-image-2.1'];
+        await page.route(`${imageOrigin}/v1/models`, route => imageModelIds
+            ? route.fulfill({ headers, json: { data: imageModelIds.map(id => ({ id })) } })
             : route.abort());
         await page.route(`${reasoningOrigin}/**`, route => new URL(route.request().url()).pathname === '/v1/models'
             ? route.fulfill({ headers, json: { data: [{ id: 'custom-model' }] } })
@@ -218,6 +218,7 @@ for (const mode of ['light', 'dark'] as const) {
             await settleAnimations(message);
             expect(await contrast(marker, 'color'), `${label} marker contrast`).toBeGreaterThanOrEqual(4.5);
             expect(await contrast(statusLabel, 'color'), `${label} text contrast`).toBeGreaterThanOrEqual(4.5);
+            expect.soft(await contrast(message, 'borderTopColor'), `${label} message border contrast`).toBeGreaterThanOrEqual(3);
             markerColors.add(await marker.evaluate(element => getComputedStyle(element).color));
             await message.screenshot({ path: testInfo.outputPath(`${label.toLowerCase()}.png`) });
         }
@@ -231,12 +232,17 @@ for (const mode of ['light', 'dark'] as const) {
         await testImageServer.click();
         await checkMessage(localServer.getByRole('status').filter({ hasText: 'Model IDs: qwen-image-2.1' }), 'OK');
 
+        imageModelIds = ['', '   '];
+        await testImageServer.click();
+        const missingIds = localServer.getByRole('status').filter({ hasText: 'No model IDs reported.' });
+        await expect(missingIds.getByText('WARNING', { exact: true })).toBeVisible();
+
         const reasoning = page.getByRole('region', { name: 'Local reasoning (Ollama or LM Studio)' });
         await reasoning.getByLabel('Reasoning server URL', { exact: true }).fill(reasoningOrigin);
         await reasoning.getByRole('button', { name: 'Test connection', exact: true }).click();
         await checkMessage(reasoning.getByRole('status').filter({ hasText: 'Vision support could not be verified' }), 'WARNING');
 
-        imageServerReachable = false;
+        imageModelIds = null;
         await testImageServer.click();
         await checkMessage(localServer.getByRole('alert').filter({ hasText: 'Could not reach the local server' }), 'ERROR');
         expect(markerColors.size).toBe(3);

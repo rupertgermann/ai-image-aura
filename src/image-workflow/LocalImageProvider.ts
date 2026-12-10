@@ -30,12 +30,12 @@ export async function testLocalServerConnection(
 
     const body: unknown = await response.json().catch(() => null);
     const data = body && typeof body === 'object' && 'data' in body ? body.data : null;
-    return {
-        status: 'connected',
-        modelIds: Array.isArray(data)
-            ? data.flatMap((item) => item && typeof item === 'object' && typeof item.id === 'string' ? [item.id] : [])
-            : [],
-    };
+    const modelIds = Array.isArray(data) ? data.flatMap((item: unknown) => {
+        if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string') return [];
+        const id = item.id.trim();
+        return id ? [id] : [];
+    }) : [];
+    return { status: 'connected', modelIds };
 }
 
 export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): ImageProvider {

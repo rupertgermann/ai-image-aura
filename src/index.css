@@ -2082,6 +2082,7 @@ textarea.aura-input {
     grid-template-columns: 14px minmax(0, 1fr);
     align-items: start;
     gap: var(--spacing-8);
+    border-color: var(--color-control-border);
     overflow-wrap: anywhere;
 }
 
