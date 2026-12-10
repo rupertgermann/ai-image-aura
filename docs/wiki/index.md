@@ -11,3 +11,4 @@
 
 - [Editor painted masks](editor-painted-masks.md) — local provider contract, checkpoint evidence and isolated Editor verification recorded on 2026-11-29.
 - [Editor layer effects](editor-layer-effects.md) — effect order, editable saves and isolated Archive ZIP verification recorded on 2026-11-29.
+- [Editor text, shape, and SVG layers](editor-layer-types.md) covers the shared renderer, v1 and v2 Archive formats, and isolated verification recorded on 2026-12-10.

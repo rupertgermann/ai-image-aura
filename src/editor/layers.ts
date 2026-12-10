@@ -1,8 +1,21 @@
-import { isLayerBlendMode, type ApiCostLedger, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack, type ImageAdjustments } from '../db/types';
+import {
+    isLayerBlendMode,
+    isRasterLayer,
+    type ApiCostLedger,
+    type ArchiveImage,
+    type ArchiveLayer,
+    type ArchiveLayerCommon,
+    type ArchiveLayerStack,
+    type ArchiveShapeLayer,
+    type ArchiveSvgLayer,
+    type ArchiveTextLayer,
+    type ImageAdjustments,
+} from '../db/types';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 import type { ImageModelSlug } from '../utils/openaiModels';
 import type { LocalImageRun } from '../local-images/LocalImageRun';
 import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
+import { measureTextLayer, validateLayerContentSize } from './layerContent';
 
 export const DEFAULT_HISTORY_LIMIT = 50;
 
@@ -129,13 +142,56 @@ export function addUploadedLayer(
     name = 'Uploaded layer',
     sourceSize?: { width: number; height: number },
 ): { layerStack: ArchiveLayerStack; layerId: string } {
-    const { width, height } = fitLayerToCanvas(layerStack.canvasWidth, layerStack.canvasHeight, sourceSize);
-    const layerId = makeId();
-    const layer: ArchiveLayer = {
-        id: layerId,
-        name,
+    return appendLayer(layerStack, {
+        ...centeredLayer(layerStack, makeId(), name, fitLayerToCanvas(layerStack.canvasWidth, layerStack.canvasHeight, sourceSize)),
         kind: 'uploaded',
         assetUrl,
+    });
+}
+
+export const DEFAULT_SHAPE_FILL = '#f4b740';
+
+export function addTextLayer(layerStack: ArchiveLayerStack, makeId: () => string) {
+    const text = { text: 'Text', font: 'sans-serif', fontSize: 32, color: '#202020' } satisfies TextLayerProperties;
+    return appendLayer(layerStack, {
+        ...centeredLayer(layerStack, makeId(), 'Text', validateLayerContentSize(measureTextLayer(text))),
+        kind: 'text',
+        ...text,
+    });
+}
+
+export function addShapeLayer(layerStack: ArchiveLayerStack, makeId: () => string, shape: ArchiveShapeLayer['shape']) {
+    const size = {
+        width: Math.max(1, Math.min(240, layerStack.canvasWidth * 0.6)),
+        height: Math.max(1, Math.min(160, layerStack.canvasHeight * 0.6)),
+    };
+    return appendLayer(layerStack, {
+        ...centeredLayer(layerStack, makeId(), shape === 'rectangle' ? 'Rectangle' : 'Ellipse', size),
+        kind: 'shape',
+        shape,
+        fill: DEFAULT_SHAPE_FILL,
+        stroke: '#202020',
+        strokeWidth: 2,
+    });
+}
+
+export function createSvgLayer(layerStack: ArchiveLayerStack, { id, name, svgSource, size }: {
+    id: string;
+    name: string;
+    svgSource: string;
+    size: Pick<LayerBounds, 'width' | 'height'>;
+}): ArchiveSvgLayer {
+    return {
+        ...centeredLayer(layerStack, id, name, fitLayerToCanvas(layerStack.canvasWidth, layerStack.canvasHeight, size)),
+        kind: 'svg',
+        svgSource,
+    };
+}
+
+function centeredLayer(layerStack: ArchiveLayerStack, id: string, name: string, { width, height }: Pick<LayerBounds, 'width' | 'height'>): ArchiveLayerCommon {
+    return {
+        id,
+        name,
         x: (layerStack.canvasWidth - width) / 2,
         y: (layerStack.canvasHeight - height) / 2,
         width,
@@ -146,13 +202,15 @@ export function addUploadedLayer(
         visible: true,
         locked: false,
     };
+}
 
+export function appendLayer(layerStack: ArchiveLayerStack, layer: ArchiveLayer): { layerStack: ArchiveLayerStack; layerId: string } {
     return {
         layerStack: {
             ...layerStack,
             layers: [...layerStack.layers, layer],
         },
-        layerId,
+        layerId: layer.id,
     };
 }
 
@@ -252,30 +310,73 @@ export function getEditableLayerIds(layerStack: ArchiveLayerStack, layerIds: str
         .map((layer) => layer.id);
 }
 
-const LOCKED_LAYER_PATCH_KEYS: ReadonlyArray<keyof ArchiveLayer> = ['name', 'visible', 'locked'];
+export type TextLayerProperties = Pick<ArchiveTextLayer, 'text' | 'font' | 'fontSize' | 'color'>;
+export type ShapeLayerProperties = Pick<ArchiveShapeLayer, 'width' | 'height' | 'fill' | 'stroke' | 'strokeWidth'>;
+export type LayerTransform = Pick<ArchiveLayerCommon, 'x' | 'y' | 'width' | 'height' | 'rotation'>;
 
-export function updateLayer(layerStack: ArchiveLayerStack, layerId: string, patch: Partial<ArchiveLayer>): ArchiveLayerStack {
-    return {
-        ...layerStack,
-        layers: layerStack.layers.map((layer) => {
-            if (layer.id !== layerId) {
-                return layer;
-            }
+export function updateLayer(layerStack: ArchiveLayerStack, layerId: string, patch: Partial<Omit<ArchiveLayerCommon, 'id'>>): ArchiveLayerStack {
+    return replaceLayer(layerStack, layerId, (layer) => ({
+        ...layer,
+        ...(!layer.locked ? patch : {}),
+        name: patch.name ?? layer.name,
+        visible: patch.visible ?? layer.visible,
+        opacity: layer.locked || patch.opacity === undefined ? layer.opacity : clampOpacity(patch.opacity),
+        locked: layer.kind === 'base' || (patch.locked ?? layer.locked),
+    }));
+}
 
-            const allowedPatch = layer.locked
-                ? Object.fromEntries(
-                    Object.entries(patch).filter(([key]) => LOCKED_LAYER_PATCH_KEYS.includes(key as keyof ArchiveLayer)),
-                ) as Partial<ArchiveLayer>
-                : patch;
+export function updateTextLayer(layerStack: ArchiveLayerStack, layerId: string, patch: Partial<TextLayerProperties>): ArchiveLayerStack {
+    return replaceLayer(layerStack, layerId, (layer) => {
+        if (layer.kind !== 'text' || layer.locked) return layer;
+        const next = { ...layer, ...patch };
+        if (next.text !== layer.text || next.font !== layer.font || next.fontSize !== layer.fontSize) {
+            return { ...next, ...validateLayerContentSize(measureTextLayer(next)) };
+        }
+        return next.color !== layer.color ? next : layer;
+    });
+}
 
-            return {
-                ...layer,
-                ...allowedPatch,
-                opacity: allowedPatch.opacity === undefined ? layer.opacity : clampOpacity(allowedPatch.opacity),
-                locked: layer.kind === 'base' ? true : (allowedPatch.locked ?? layer.locked),
-            };
-        }),
-    };
+export function updateShapeLayer(layerStack: ArchiveLayerStack, layerId: string, patch: Partial<ShapeLayerProperties>): ArchiveLayerStack {
+    return replaceLayer(layerStack, layerId, (layer) => {
+        if (layer.kind !== 'shape' || layer.locked) return layer;
+        const next = { ...layer, ...patch };
+        validateLayerContentSize(next);
+        return next;
+    });
+}
+
+export function transformLayer(layerStack: ArchiveLayerStack, layerId: string, transform: LayerTransform): ArchiveLayerStack {
+    return replaceLayer(layerStack, layerId, (layer) => {
+        if (layer.kind === 'base' || layer.locked) return layer;
+        if (layer.kind !== 'text' || (layer.width === transform.width && layer.height === transform.height)) {
+            if (!isRasterLayer(layer)) validateLayerContentSize(transform);
+            return { ...layer, ...transform };
+        }
+        const scale = Math.min(transform.width / layer.width, transform.height / layer.height);
+        const fontSize = Math.max(1, layer.fontSize * scale);
+        const { width, height } = validateLayerContentSize(measureTextLayer({ ...layer, fontSize }));
+        // Keep the handle's center when the measured bounds round to a different size.
+        return {
+            ...layer,
+            ...transform,
+            fontSize,
+            width,
+            height,
+            x: transform.x + (transform.width - width) / 2,
+            y: transform.y + (transform.height - height) / 2,
+        };
+    });
+}
+
+function replaceLayer(layerStack: ArchiveLayerStack, layerId: string, update: (layer: ArchiveLayer) => ArchiveLayer): ArchiveLayerStack {
+    const index = layerStack.layers.findIndex((layer) => layer.id === layerId);
+    if (index < 0) return layerStack;
+    const previous = layerStack.layers[index];
+    const layer = update(previous);
+    if (layer === previous) return layerStack;
+    const layers = [...layerStack.layers];
+    layers[index] = layer;
+    return { ...layerStack, layers };
 }
 
 export function reorderLayer(layerStack: ArchiveLayerStack, layerId: string, targetIndex: number): ArchiveLayerStack {
@@ -491,8 +592,8 @@ export function redoHistory(history: LayerHistoryState): LayerHistoryState {
 function fitLayerToCanvas(canvasWidth: number, canvasHeight: number, sourceSize?: { width: number; height: number }) {
     const maxWidth = canvasWidth * 0.6;
     const maxHeight = canvasHeight * 0.6;
-    const sourceWidth = Math.max(1, sourceSize?.width ?? 1);
-    const sourceHeight = Math.max(1, sourceSize?.height ?? 1);
+    const sourceWidth = sourceSize && sourceSize.width > 0 ? sourceSize.width : 1;
+    const sourceHeight = sourceSize && sourceSize.height > 0 ? sourceSize.height : 1;
     const scale = Math.min(maxWidth / sourceWidth, maxHeight / sourceHeight);
 
     return {

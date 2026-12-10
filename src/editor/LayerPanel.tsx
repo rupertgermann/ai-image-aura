@@ -1,7 +1,9 @@
 import Presence from '../components/Presence';
 import { useState } from 'react';
-import { Copy, Eye, EyeOff, Lock, LockOpen, Trash2, ChevronUp, ChevronDown, GripVertical } from 'lucide-react';
-import { ARCHIVE_LAYER_BLEND_MODES, type ArchiveLayerBlendMode, type ArchiveLayerStack } from '../db/types';
+import { Circle, Copy, Eye, EyeOff, Image as ImageIcon, Lock, LockOpen, Square, Trash2, ChevronUp, ChevronDown, GripVertical, Type } from 'lucide-react';
+import { ARCHIVE_LAYER_BLEND_MODES, isLayerBlendMode, isRasterLayer, type ArchiveLayerBlendMode, type ArchiveLayerStack } from '../db/types';
+import { ShapeLayerControls, TextLayerControls } from './LayerProperties';
+import type { ShapeLayerProperties, TextLayerProperties } from './layers';
 import { buildCanvasFilter } from './renderLayerStack';
 
 interface LayerPanelProps {
@@ -14,6 +16,8 @@ interface LayerPanelProps {
     onSetOpacity: (layerId: string, opacity: number) => void;
     onSetLocked: (layerId: string, locked: boolean) => void;
     onSetBlendMode: (layerId: string, blendMode: ArchiveLayerBlendMode) => void;
+    onEditText: (layerId: string, patch: Partial<TextLayerProperties>) => void;
+    onEditShape: (layerId: string, patch: Partial<ShapeLayerProperties>) => void;
     onReorder: (layerId: string, targetIndex: number) => void;
     onDuplicate: () => void;
     onDelete: () => void;
@@ -41,6 +45,8 @@ export function LayerPanel({
     onSetOpacity,
     onSetLocked,
     onSetBlendMode,
+    onEditText,
+    onEditShape,
     onReorder,
     onDuplicate,
     onDelete,
@@ -132,9 +138,13 @@ export function LayerPanel({
                                 <GripVertical size={14} />
                             </span>
                             <span className="layer-thumbnail" aria-hidden="true">
-                                <img src={layer.assetUrl} alt="" loading="lazy" draggable={false} style={{
-                                    filter: buildCanvasFilter(layer.adjustments, 36 / Math.min(layer.width, layer.height)),
-                                }} />
+                                {isRasterLayer(layer) ? (
+                                    <img src={layer.assetUrl} alt="" loading="lazy" draggable={false} style={{
+                                        filter: buildCanvasFilter(layer.adjustments, 36 / Math.min(layer.width, layer.height)),
+                                    }} />
+                                ) : layer.kind === 'text' ? <Type size={16} />
+                                    : layer.kind === 'svg' ? <ImageIcon size={16} />
+                                        : layer.shape === 'rectangle' ? <Square size={16} /> : <Circle size={16} />}
                             </span>
                             <button
                                 className="layer-name"
@@ -189,7 +199,10 @@ export function LayerPanel({
                             aria-label={`${primaryLayer.name} blend mode`}
                             value={primaryLayer.blendMode}
                             disabled={primaryLayer.locked}
-                            onChange={(event) => onSetBlendMode(primaryLayer.id, event.target.value as ArchiveLayerBlendMode)}
+                            onChange={(event) => {
+                                const { value } = event.currentTarget;
+                                if (isLayerBlendMode(value)) onSetBlendMode(primaryLayer.id, value);
+                            }}
                         >
                             {ARCHIVE_LAYER_BLEND_MODES.map((mode) => (
                                 <option key={mode} value={mode}>{BLEND_MODE_LABELS[mode]}</option>
@@ -208,6 +221,12 @@ export function LayerPanel({
                         />
                         <span>{Math.round(primaryLayer.opacity * 100)}%</span>
                     </div>
+                    {primaryLayer.kind === 'text' && (
+                        <TextLayerControls key={primaryLayer.id} layer={primaryLayer} onEdit={(patch) => onEditText(primaryLayer.id, patch)} />
+                    )}
+                    {primaryLayer.kind === 'shape' && (
+                        <ShapeLayerControls key={primaryLayer.id} layer={primaryLayer} onEdit={(patch) => onEditShape(primaryLayer.id, patch)} />
+                    )}
                 </div>
             )}
         </div>

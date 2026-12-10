@@ -4,6 +4,7 @@ import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
 import { OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
 import { createDurableLayerStackMetadata } from './ArchiveAssets';
+import { parseStoredLayerStack } from './ArchiveLayerMetadata';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 
 type ArchiveImageRow = ArchiveImage & {
@@ -218,12 +219,7 @@ const parseLayerStack = (value?: string): ArchiveLayerStack | undefined => {
     }
 
     try {
-        const parsed = JSON.parse(value) as ArchiveLayerStack;
-        if (!parsed || !Array.isArray(parsed.layers)) {
-            return undefined;
-        }
-
-        return parsed;
+        return parseStoredLayerStack(JSON.parse(value));
     } catch {
         return undefined;
     }

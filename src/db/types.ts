@@ -63,7 +63,10 @@ export interface ArchiveImage {
     layerStack?: ArchiveLayerStack;
 }
 
-export type ArchiveLayerKind = 'base' | 'uploaded' | 'ai-result';
+export type ArchiveRasterLayerKind = 'base' | 'uploaded' | 'ai-result';
+
+export const ARCHIVE_LAYER_FONTS = ['sans-serif', 'serif', 'monospace'] as const;
+export type ArchiveLayerFont = typeof ARCHIVE_LAYER_FONTS[number];
 
 export type ArchiveLayerBlendMode =
     | 'normal'
@@ -90,11 +93,9 @@ export function isLayerBlendMode(value: unknown): value is ArchiveLayerBlendMode
     return ARCHIVE_LAYER_BLEND_MODES.includes(value as ArchiveLayerBlendMode);
 }
 
-export interface ArchiveLayer {
+export interface ArchiveLayerCommon {
     id: string;
     name: string;
-    kind: ArchiveLayerKind;
-    assetUrl: string;
     x: number;
     y: number;
     width: number;
@@ -105,6 +106,39 @@ export interface ArchiveLayer {
     visible: boolean;
     locked: boolean;
     adjustments?: ImageAdjustments;
+}
+
+export interface ArchiveRasterLayer extends ArchiveLayerCommon {
+    kind: ArchiveRasterLayerKind;
+    assetUrl: string;
+}
+
+export interface ArchiveTextLayer extends ArchiveLayerCommon {
+    kind: 'text';
+    text: string;
+    font: ArchiveLayerFont;
+    fontSize: number;
+    color: string;
+}
+
+export interface ArchiveShapeLayer extends ArchiveLayerCommon {
+    kind: 'shape';
+    shape: 'rectangle' | 'ellipse';
+    fill: string | null;
+    stroke: string;
+    strokeWidth: number;
+}
+
+export interface ArchiveSvgLayer extends ArchiveLayerCommon {
+    kind: 'svg';
+    svgSource: string;
+}
+
+export type ArchiveLayer = ArchiveRasterLayer | ArchiveTextLayer | ArchiveShapeLayer | ArchiveSvgLayer;
+export type ArchiveLayerKind = ArchiveLayer['kind'];
+
+export function isRasterLayer(layer: ArchiveLayer): layer is ArchiveRasterLayer {
+    return layer.kind === 'base' || layer.kind === 'uploaded' || layer.kind === 'ai-result';
 }
 
 export interface ArchiveLayerStack {

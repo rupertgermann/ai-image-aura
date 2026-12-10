@@ -1,8 +1,9 @@
 import type { ArchiveLayer, ArchiveLayerStack } from '../db/types';
 import { applyPixelAdjustments } from './canvasFilterFallback';
+import { prepareLayerContent, type LayerDrawable } from './layerContent';
 import { hasAdjustments, type EditorAdjustments, type LayerBounds } from './layers';
 
-const filteredLayers = new WeakMap<HTMLImageElement, { canvas: HTMLCanvasElement; adjustments: EditorAdjustments }>();
+const filteredLayers = new WeakMap<LayerDrawable, { canvas: HTMLCanvasElement; adjustments: EditorAdjustments }>();
 
 export async function renderLayerStackToDataUrl(
     layerStack: ArchiveLayerStack,
@@ -29,7 +30,7 @@ export async function renderLayerStackToDataUrl(
             continue;
         }
 
-        const image = await loadImage(layer.assetUrl);
+        const image = await prepareLayerContent(layer);
         context.save();
         context.globalAlpha = layer.opacity;
         context.globalCompositeOperation = toCompositeOperation(layer.blendMode);
@@ -70,7 +71,7 @@ export function toCompositeOperation(blendMode: ArchiveLayer['blendMode'] | unde
 
 export function drawAdjustedLayerImage(
     context: CanvasRenderingContext2D,
-    image: HTMLImageElement,
+    image: LayerDrawable,
     { width, height, adjustments }: Pick<ArchiveLayer, 'width' | 'height' | 'adjustments'>,
 ) {
     if (typeof context.filter === 'string') {
@@ -88,7 +89,7 @@ export function drawAdjustedLayerImage(
     context.drawImage(image, 0, 0, width, height);
 }
 
-function filterLayerImage(image: HTMLImageElement, width: number, height: number, adjustments: EditorAdjustments) {
+function filterLayerImage(image: LayerDrawable, width: number, height: number, adjustments: EditorAdjustments) {
     const rasterWidth = Math.max(1, Math.round(width));
     const rasterHeight = Math.max(1, Math.round(height));
     const cached = filteredLayers.get(image);
@@ -131,14 +132,4 @@ export function buildCanvasFilter(adjustments: EditorAdjustments | undefined, pi
     const { brightness, contrast, saturation, filter } = adjustments;
     const preset = filter === 'blur(5px)' ? ` blur(${5 * pixelScale}px)` : filter === 'none' ? '' : ` ${filter}`;
     return `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)${preset}`;
-}
-
-function loadImage(source: string): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-        const image = new Image();
-        image.crossOrigin = 'anonymous';
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error('Failed to load layer image'));
-        image.src = source;
-    });
 }

@@ -7,7 +7,13 @@ vi.mock('idb-keyval', () => ({ get: vi.fn(), set: vi.fn(), del: vi.fn() }));
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
 it('keeps legacy drafts until migration succeeds and saves large drafts without localStorage', async () => {
-    const draft = { references: ['data:image/png;base64,legacy'] } as EditorDraft;
+    const draft: EditorDraft = {
+        layerStack: { canvasWidth: 1, canvasHeight: 1, layers: [] },
+        adjustments: { brightness: 100, contrast: 100, saturation: 100, filter: 'none' },
+        references: ['data:image/png;base64,legacy'],
+        selectedLayerIds: [],
+        primarySelectedLayerId: null,
+    };
     const legacy = new Map([['editor_image_draft', JSON.stringify(draft)]]);
     const setItem = vi.fn(() => { throw new Error('Quota exceeded'); });
     vi.stubGlobal('localStorage', { getItem: (key: string) => legacy.get(key), removeItem: (key: string) => legacy.delete(key), setItem });

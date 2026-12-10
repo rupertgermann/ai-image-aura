@@ -70,7 +70,10 @@ describe('Editor controller AI transform flow', () => {
             ['ai-layer', true],
             ['layer-2', true],
         ]);
-        expect(result.layerStack.layers.find((layer) => layer.id === 'ai-layer')?.assetUrl).toBe('data:image/png;base64,clipped-result');
+        expect(result.layerStack.layers.find((layer) => layer.id === 'ai-layer')).toMatchObject({
+            kind: 'ai-result',
+            assetUrl: 'data:image/png;base64,clipped-result',
+        });
 
         const context = buildEditorSaveContext({
             isCopy: false,

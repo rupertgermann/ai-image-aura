@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ArchiveImage } from '../db/types';
+import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { imageWorkflow, type ImageWorkflow, type LocalImageOptions } from '../image-workflow/ImageWorkflow';
 import { FLUX_3_IMAGE_KLEIN_IMAGE_MODEL, isNewLocalImageModelSlug, type ImageModelSlug } from '../utils/openaiModels';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
@@ -48,7 +48,12 @@ export function useEditorController({
 }: UseEditorControllerOptions) {
     const { commitDraft, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image, effectTarget);
     const { draft, draftLoading, adjustments, referenceImages, hasPendingImports, isCurrentDraft } = session;
-    const isCanvasReady = !!draft && !draftLoading;
+    const [canvasContent, setCanvasContent] = useState<{ layerStack: ArchiveLayerStack; ready: boolean; error: string | null } | null>(null);
+    const currentContent = canvasContent?.layerStack === draft?.layerStack ? canvasContent : null;
+    const isCanvasReady = !draftLoading && currentContent?.ready === true;
+    const onContentStatusChange = useCallback((layerStack: ArchiveLayerStack, status: { ready: boolean; error: string | null }) => {
+        setCanvasContent({ layerStack, ...status });
+    }, []);
     const operationInProgress = useRef(false);
     const [saving, setSaving] = useState(false);
     const [aiPrompt, setAiPrompt] = useState('');
@@ -70,7 +75,7 @@ export function useEditorController({
     }, [importReferenceFiles]);
 
     const save = useCallback(async (isCopy: boolean = false) => {
-        if (!draft || draftLoading || hasPendingImports() || operationInProgress.current) {
+        if (!draft || draftLoading || !isCurrentDraft(draft) || hasPendingImports() || operationInProgress.current) {
             return;
         }
 
@@ -90,6 +95,7 @@ export function useEditorController({
         draft,
         draftLoading,
         hasPendingImports,
+        isCurrentDraft,
         onSave,
     ]);
 
@@ -179,6 +185,7 @@ export function useEditorController({
         ...session,
         addLayerFiles,
         addReferenceFiles,
+        draftError: currentContent?.error ?? session.draftError,
         saving,
         aiPrompt,
         setAiPrompt,
@@ -187,6 +194,7 @@ export function useEditorController({
         aiError,
         isDragging,
         isCanvasReady,
+        onContentStatusChange,
         save,
         applyAiEdit,
         decompose,

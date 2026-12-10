@@ -156,6 +156,10 @@ const EditorView: React.FC<EditorViewProps> = ({
         moveReference,
         restoreReferences,
         addLayerFiles,
+        addTextLayer,
+        addShapeLayer,
+        editTextLayer,
+        editShapeLayer,
         selectLayer,
         selectLayers,
         clearSelection,
@@ -185,6 +189,7 @@ const EditorView: React.FC<EditorViewProps> = ({
         aiError,
         isDragging,
         isCanvasReady,
+        onContentStatusChange,
         save,
         applyAiEdit,
         decompose,
@@ -548,7 +553,7 @@ const EditorView: React.FC<EditorViewProps> = ({
 
             <div className="editor-grid">
                 <div className="canvas-area glass-panel" inert={draftLoading || aiLoading || saving}>
-                    {layerStack && (
+                    {isActive && layerStack && (
                         <EditorCanvas
                             layerStack={layerStack}
                             adjustments={adjustments}
@@ -556,6 +561,7 @@ const EditorView: React.FC<EditorViewProps> = ({
                             primarySelectedLayerId={primarySelectedLayerId}
                             onSelectLayer={selectLayer}
                             onTransformLayer={updateLayerTransform}
+                            onContentStatusChange={onContentStatusChange}
                         />
                     )}
                 </div>
@@ -570,7 +576,7 @@ const EditorView: React.FC<EditorViewProps> = ({
                             <label className="upload-layer">
                                 <input
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/*,.svg"
                                     multiple
                                     onChange={(e) => {
                                         void addLayerFiles(Array.from(e.target.files || []));
@@ -582,6 +588,11 @@ const EditorView: React.FC<EditorViewProps> = ({
                                 <Upload size={16} />
                                 Add image layer
                             </label>
+                            <div className="layer-create-actions">
+                                <button className="filter-btn" type="button" onClick={addTextLayer}>Add text layer</button>
+                                <button className="filter-btn" type="button" onClick={() => addShapeLayer('rectangle')}>Add rectangle</button>
+                                <button className="filter-btn" type="button" onClick={() => addShapeLayer('ellipse')}>Add ellipse</button>
+                            </div>
                             <LayerPanel
                                 layerStack={layerStack}
                                 selectedLayerIds={selectedLayerIds}
@@ -592,6 +603,8 @@ const EditorView: React.FC<EditorViewProps> = ({
                                 onSetOpacity={setLayerOpacity}
                                 onSetLocked={setLayerLocked}
                                 onSetBlendMode={setLayerBlendMode}
+                                onEditText={editTextLayer}
+                                onEditShape={editShapeLayer}
                                 onReorder={reorderLayerTo}
                                 onDuplicate={duplicateSelectedLayers}
                                 onDelete={deleteSelectedLayers}
