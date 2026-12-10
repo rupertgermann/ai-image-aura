@@ -5,14 +5,15 @@ test('disconnecting the local server persists after reload', async ({ page }, te
     const navigation = page.getByRole('navigation', { name: 'Main navigation' });
     await navigation.getByRole('button', { name: 'Settings', exact: true }).click();
     const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Local server (stable-diffusion.cpp)', exact: true }) });
-    await page.getByLabel('Server URL').fill('http://127.0.0.1:1234');
+    const serverUrl = section.getByLabel('Server URL', { exact: true });
+    await serverUrl.fill('http://127.0.0.1:1234');
     await section.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(section.getByText('Configured', { exact: true })).toBeVisible();
-    await page.getByLabel('Server URL').fill('');
+    await serverUrl.fill('');
     await section.getByRole('button', { name: 'Disconnect', exact: true }).click();
     await expect(section.getByText('Not configured', { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByLabel('Server URL')).toHaveValue('');
+    await expect(serverUrl).toHaveValue('');
     await expect(section.getByRole('button', { name: 'Test connection', exact: true })).toBeDisabled();
     await page.screenshot({ path: testInfo.outputPath('disconnected-settings.png'), fullPage: true });
 });
