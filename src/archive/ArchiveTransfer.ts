@@ -377,13 +377,12 @@ async function importLayerStack(
         missingAssetFiles.push(assetFileName);
     }
 
-    if (!layers.some((layer) => layer.kind === 'base')) return undefined;
-
     return {
         canvasWidth: layerStack.canvasWidth,
         canvasHeight: layerStack.canvasHeight,
         adjustments: layerStack.adjustments,
-        layers,
+        // An empty stack lets the Editor use the flattened image as its base.
+        layers: layers.some((layer) => layer.kind === 'base') ? layers : [],
     };
 }
 
