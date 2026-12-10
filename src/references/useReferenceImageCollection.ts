@@ -49,6 +49,11 @@ export function useReferenceImageCollection(options: UseReferenceImageCollection
         });
     }, []);
 
+    const move = useCallback((from: number, to: number) => {
+        setFiles((currentFiles) => moveAt(currentFiles, from, to));
+        setPreviews((currentPreviews) => moveAt(currentPreviews, from, to));
+    }, []);
+
     const replaceWithDataUrls = useCallback((dataUrls: string[]) => {
         previewsRef.current.forEach((url) => {
             if (url.startsWith('blob:')) {
@@ -69,7 +74,17 @@ export function useReferenceImageCollection(options: UseReferenceImageCollection
         previews,
         addFiles,
         removeAt,
+        move,
         replaceWithDataUrls,
         serialize,
     };
+}
+
+export function moveAt<T>(items: T[], from: number, to: number): T[] {
+    if (from === to || from < 0 || from >= items.length || to < 0 || to >= items.length) return items;
+
+    const moved = items.slice();
+    const [item] = moved.splice(from, 1);
+    moved.splice(to, 0, item);
+    return moved;
 }

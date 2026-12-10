@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ActualImageParameters, ApiCostLedger, ArchiveImage } from '../db/types';
+import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { LineageStore } from '../lineage/LineageStore';
 import { readLineageImageModel } from '../lineage/generateLineageMetadata';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
@@ -15,7 +16,10 @@ import {
     type NanoBananaProControls,
     type QwenImage2_1Controls,
     type Flux2Klein4bControls,
+    type NewLocalImageControls,
 } from '../image-models/ImageModelControls';
+import { parseLocalImageOptions, parseLocalImageReplay, type LocalImageOptions, type LocalImageReplay } from '../local-images/LocalImageRun';
+import { parseLocalRunInputAssets, readExactReferenceDataUrls } from '../lineage/localRunInputs';
 import { storage, type StorageProvider } from '../services/StorageService';
 import {
     DEFAULT_IMAGE_MODEL,
@@ -26,8 +30,10 @@ import {
     FLUX_2_KLEIN_4B_IMAGE_MODEL,
     assertNever,
     isStoredImageModelSlug,
+    isNewLocalImageModelSlug,
     sanitizeImageModel,
     type ImageModelSlug,
+    type NewLocalImageModelSlug,
     type StoredImageModelSlug,
 } from '../utils/openaiModels';
 
@@ -59,6 +65,10 @@ export interface GenerateDraft {
     nanoBananaPro: NanoBananaProControls;
     qwenImage2_1: QwenImage2_1Controls;
     flux2Klein4b: Flux2Klein4bControls;
+    localImage?: NewLocalImageControls;
+    localOptions?: LocalImageOptions;
+    localReplay?: LocalImageReplay;
+    localFluxBoxes?: string;
     isSaved: boolean;
 }
 
@@ -83,6 +93,7 @@ export type GenerateResultSlot =
         slotIndex: number;
         status: 'failed';
         error: string;
+        actualParameters?: ActualImageParameters;
     };
 
 export interface GenerateBatchSnapshot {
@@ -166,6 +177,7 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
 
     transferFromArchive(image: ArchiveImage, lineageSource: GenerateLineageSource | null = { archiveImageId: image.id }, draftOverrides: Partial<GenerateDraft> = {}): Promise<void> {
         const model = sanitizeImageModel(image.model);
+        const localRun = image.actualParameters?.localRun;
         return this.transfer({
             draft: sanitizeGenerateDraft({
                 ...DEFAULT_GENERATE_DRAFT,
@@ -178,6 +190,12 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
                 nanoBananaPro: sanitizeArchiveImageModelControls(NANO_BANANA_PRO_IMAGE_MODEL, image),
                 qwenImage2_1: sanitizeArchiveImageModelControls(QWEN_IMAGE_2_1_IMAGE_MODEL, image),
                 flux2Klein4b: sanitizeArchiveImageModelControls(FLUX_2_KLEIN_4B_IMAGE_MODEL, image),
+                ...(isNewLocalImageModelSlug(model) ? { localImage: sanitizeArchiveImageModelControls(model, image) } : {}),
+                ...(localRun && localRun.model === model ? {
+                    prompt: localRun.originalPrompt,
+                    localOptions: localRun.options,
+                    localReplay: parseLocalImageReplay(localRun) ?? undefined,
+                } : {}),
                 isSaved: false,
                 ...draftOverrides,
             }),
@@ -391,7 +409,7 @@ export async function transferSimilarFromArchive(
     sessionStore: Pick<GenerateSessionStore, 'transferFromArchive'>,
     lineageStore: Pick<LineageStore, 'getByArchiveImageId' | 'getById'>,
 ): Promise<void> {
-    if (image.model !== QWEN_IMAGE_2_1_IMAGE_MODEL) {
+    if (image.model !== QWEN_IMAGE_2_1_IMAGE_MODEL && !isNewLocalImageModelSlug(image.model)) {
         await sessionStore.transferFromArchive(image);
         return;
     }
@@ -403,8 +421,21 @@ export async function transferSimilarFromArchive(
         visited.add(step.id);
         if (step.stepType === 'generation' || step.stepType === 'reference-generation') {
             const imageModel = readLineageImageModel(step.metadata);
-            if (imageModel?.slug === QWEN_IMAGE_2_1_IMAGE_MODEL) {
+            if (imageModel?.slug === QWEN_IMAGE_2_1_IMAGE_MODEL && imageModel.slug === image.model) {
                 await sessionStore.transferFromArchive(image, undefined, { qwenImage2_1: imageModel.controls });
+                return;
+            } else if (imageModel && isNewLocalImageModelSlug(imageModel.slug) && imageModel.slug === image.model) {
+                const assets = parseLocalRunInputAssets(step.metadata.localRunInputs);
+                const references = assets?.kind === 'generation' ? readExactReferenceDataUrls(assets) : null;
+                if (step.metadata.localRunInputs !== undefined && !references) {
+                    throw new Error('The saved reference inputs for this local run are unavailable.');
+                }
+                await sessionStore.transferFromArchive(references ? { ...image, references } : image, undefined, {
+                    localImage: {
+                        ...sanitizeImageModelControls(imageModel.slug, imageModel.controls),
+                        batchSize: 1,
+                    },
+                });
                 return;
             }
         }
@@ -461,6 +492,7 @@ type DraftLike = Omit<Partial<GenerateDraft>, 'model'> & {
 };
 
 export const sanitizeGenerateDraft = (draft: DraftLike): GenerateDraft => {
+    const model = sanitizeImageModel(draft.model);
     const legacyGptImageControls = sanitizeImageModelControls(OPENAI_IMAGE_MODEL, {
         quality: draft.quality,
         size: draft.aspectRatio,
@@ -472,7 +504,7 @@ export const sanitizeGenerateDraft = (draft: DraftLike): GenerateDraft => {
     });
 
     return {
-        model: sanitizeImageModel(draft.model),
+        model,
         prompt: typeof draft.prompt === 'string' ? draft.prompt : DEFAULT_GENERATE_DRAFT.prompt,
         style: typeof draft.style === 'string' ? draft.style : DEFAULT_GENERATE_DRAFT.style,
         lighting: typeof draft.lighting === 'string' ? draft.lighting : DEFAULT_GENERATE_DRAFT.lighting,
@@ -481,11 +513,26 @@ export const sanitizeGenerateDraft = (draft: DraftLike): GenerateDraft => {
         nanoBananaPro: sanitizeImageModelControls(NANO_BANANA_PRO_IMAGE_MODEL, draft.nanoBananaPro, legacyNanoBananaProControls),
         qwenImage2_1: sanitizeImageModelControls(QWEN_IMAGE_2_1_IMAGE_MODEL, draft.qwenImage2_1),
         flux2Klein4b: sanitizeImageModelControls(FLUX_2_KLEIN_4B_IMAGE_MODEL, draft.flux2Klein4b),
+        ...(isNewLocalImageModelSlug(model) ? sanitizeLocalDraft(model, draft) : {}),
         isSaved: typeof draft.isSaved === 'boolean' ? draft.isSaved : DEFAULT_GENERATE_DRAFT.isSaved,
     };
 };
 
+function sanitizeLocalDraft(model: NewLocalImageModelSlug, draft: DraftLike) {
+    const localOptions = parseLocalImageOptions(draft.localOptions);
+    const localReplay = parseLocalImageReplay(draft.localReplay);
+    return {
+        localImage: sanitizeImageModelControls(model, draft.localImage),
+        ...(localOptions ? { localOptions } : {}),
+        ...(localReplay ? { localReplay } : {}),
+        ...(typeof draft.localFluxBoxes === 'string' ? { localFluxBoxes: draft.localFluxBoxes } : {}),
+    };
+}
+
 export function getActiveGenerateModel(draft: GenerateDraft): ImageModelSelection {
+    if (isNewLocalImageModelSlug(draft.model)) {
+        return { model: draft.model, controls: sanitizeImageModelControls(draft.model, draft.localImage) };
+    }
     switch (draft.model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL:
@@ -557,7 +604,7 @@ function sanitizeGenerateResultSlot(value: unknown): GenerateResultSlot | null {
             status: 'success',
             imageUrl: record.imageUrl,
             isSaved: record.isSaved === true,
-            actualParameters: sanitizeActualParameters(record.actualParameters),
+            actualParameters: parseActualImageParameters(record.actualParameters),
             costLedger: sanitizeApiCostLedger(record.costLedger),
             ...(typeof record.archiveImageId === 'string' && record.archiveImageId
                 ? { archiveImageId: record.archiveImageId }
@@ -566,30 +613,16 @@ function sanitizeGenerateResultSlot(value: unknown): GenerateResultSlot | null {
     }
 
     if (record.status === 'failed' && typeof record.error === 'string' && record.error.length > 0) {
+        const actualParameters = parseActualImageParameters(record.actualParameters);
         return {
             slotIndex,
             status: 'failed',
             error: record.error,
+            ...(actualParameters ? { actualParameters } : {}),
         };
     }
 
     return null;
-}
-
-function sanitizeActualParameters(value: unknown): ActualImageParameters | undefined {
-    const record = asRecord(value);
-    if (!record) {
-        return undefined;
-    }
-
-    const actualParameters: ActualImageParameters = {
-        ...(typeof record.revisedPrompt === 'string' ? { revisedPrompt: record.revisedPrompt } : {}),
-        ...(typeof record.size === 'string' ? { size: record.size } : {}),
-        ...(typeof record.quality === 'string' ? { quality: record.quality } : {}),
-        ...(typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs) ? { elapsedMs: record.elapsedMs } : {}),
-    };
-
-    return Object.keys(actualParameters).length > 0 ? actualParameters : undefined;
 }
 
 function sanitizeReferenceDataUrls(value: unknown): string[] | null {

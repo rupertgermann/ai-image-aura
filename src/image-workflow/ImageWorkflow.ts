@@ -6,14 +6,25 @@ import {
     mapImageModelGenerateProviderRequest,
     type ImageModelSelection,
 } from '../image-models/ImageModelControls';
-import { DEFAULT_IMAGE_MODEL, NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, assertNever, resolveImageModelConfig, type ImageModelSlug, type NanoBananaAspectRatio, type NanoBananaImageSize } from '../utils/openaiModels';
+import { DEFAULT_IMAGE_MODEL, LOCAL_PROVIDER, QWEN_IMAGE_2_1_IMAGE_MODEL, isNewLocalImageModelSlug, resolveImageModelConfig, type ImageModelSlug, type NanoBananaAspectRatio, type NanoBananaImageSize } from '../utils/openaiModels';
 import { imageProviderRegistry, type ImageProvider, type ImageProviderRegistry, type ImageProviderResponse } from './ImageProvider';
 import { buildImageCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
+import type { DecomposeImageInput, DecomposeImageResult } from '../local-images/LocalNativeJobs';
 
 export type { ImageProvider, ImageProviderRegistry } from './ImageProvider';
+export type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
+export { QWEN_LAYER_COUNTS, type DecomposeImageInput, type DecomposeImageResult } from '../local-images/LocalNativeJobs';
 
-export type GenerateImageSettings = ImageModelSelection & {
+interface LocalWorkflowSettings {
+    localOptions?: LocalImageOptions;
+    localReplay?: LocalImageReplay;
+    localReasoning?: LocalReasoningConfig;
+}
+
+export type GenerateImageSettings = ImageModelSelection & LocalWorkflowSettings & {
     style: string;
     lighting: string;
     palette: string;
@@ -26,7 +37,7 @@ export type GenerateImageInput = GenerateImageSettings & {
     prompt: string;
 };
 
-export interface EditImageInput {
+export interface EditImageInput extends LocalWorkflowSettings {
     credential: string;
     model?: ImageModelSlug;
     prompt: string;
@@ -46,23 +57,27 @@ export type GenerateBatchResult =
         status: 'success';
         imageUrl: string;
         actualParameters?: ActualImageParameters;
+        localRun?: LocalImageRun;
         costLedger?: ApiCostLedger;
     }
     | {
         slotIndex: number;
         status: 'failed';
         error: string;
+        actualParameters?: ActualImageParameters;
     };
 
 export interface EditImageResult {
     imageUrl: string;
     actualParameters?: ActualImageParameters;
+    localRun?: LocalImageRun;
     costLedger?: ApiCostLedger;
 }
 
 export interface ImageWorkflow {
     generate(input: GenerateImageInput): Promise<GenerateBatchResult[]>;
     edit(input: EditImageInput): Promise<EditImageResult>;
+    decompose(input: DecomposeImageInput): Promise<DecomposeImageResult>;
     serializeReferences(files: File[]): Promise<string[]>;
     hydrateReferences(dataUrls: string[]): File[];
 }
@@ -79,7 +94,8 @@ export function createImageWorkflow(
 
     return {
         async generate(input) {
-            const { model, provider } = resolveImageProvider(input.model, providers);
+            const { model, modelSlug, provider } = resolveImageProvider(input.model, providers);
+            if (!model.capabilities.generation) throw new Error(`${model.label} is available for layer decomposition in the Editor.`);
             const providerRequest = mapImageModelGenerateProviderRequest(input, input.referenceImages);
 
             const batchSize = providerRequest.batchSize ?? 1;
@@ -94,6 +110,14 @@ export function createImageWorkflow(
                     model,
                     prompt: buildGenerationPrompt(input),
                     ...providerRequest,
+                    ...(isNewLocalImageModelSlug(modelSlug) ? {
+                        local: {
+                            originalPrompt: input.prompt,
+                            options: input.localOptions,
+                            replay: input.localReplay,
+                            reasoning: input.localReasoning,
+                        },
+                    } : {}),
                     ...(onPartialImage ? { onPartialImage } : {}),
                 });
                 const elapsedMs = Math.max(0, Math.round(now() - startedAt));
@@ -102,11 +126,9 @@ export function createImageWorkflow(
                     model: model.apiModel,
                 });
 
-                if (!results.some((result) => result.status === 'success') && batchSize === 1) {
+                if (batchSize === 1) {
                     const [result] = results;
-                    throw new Error(result?.status === 'failed'
-                        ? result.error
-                        : 'No image data returned from image provider');
+                    if (result?.status === 'failed' && !result.actualParameters?.localRun) throw new Error(result.error);
                 }
 
                 return results;
@@ -142,6 +164,15 @@ export function createImageWorkflow(
                 prompt: input.prompt,
                 maskImage: input.maskImage,
                 ...providerRequest,
+                ...(isNewLocalImageModelSlug(modelSlug) ? {
+                    local: {
+                        originalPrompt: input.prompt,
+                        sourceDimensions: input.sourceDimensions,
+                        options: input.localOptions,
+                        replay: input.localReplay,
+                        reasoning: input.localReasoning,
+                    },
+                } : {}),
             });
             const elapsedMs = Math.max(0, Math.round(now() - startedAt));
 
@@ -149,6 +180,12 @@ export function createImageWorkflow(
                 provider: model.provider,
                 model: model.apiModel,
             });
+        },
+
+        decompose(input) {
+            const provider = providers[LOCAL_PROVIDER];
+            if (!provider?.decompose) throw new Error('No local image provider is configured for layer decomposition.');
+            return provider.decompose(input);
         },
 
         serializeReferences(files) {
@@ -164,6 +201,7 @@ export function createImageWorkflow(
 export const imageWorkflow = createImageWorkflow();
 
 const buildGenerationPrompt = (input: GenerateImageInput) => {
+    if (isNewLocalImageModelSlug(input.model) && (input.localOptions?.promptMode === 'json' || input.localReplay)) return input.prompt;
     const modifiers: string[] = [];
 
     if (input.style !== 'none') modifiers.push(input.style);
@@ -176,18 +214,9 @@ const buildGenerationPrompt = (input: GenerateImageInput) => {
         ? `${userPrompt}, ${modifiers.join(', ')}`
         : userPrompt;
 
-    switch (input.model) {
-        case OPENAI_IMAGE_MODEL:
-        case OPENAI_SUNBURST_IMAGE_MODEL:
-        case NANO_BANANA_PRO_IMAGE_MODEL:
-        case FLUX_2_KLEIN_4B_IMAGE_MODEL:
-            return prompt;
-        case QWEN_IMAGE_2_1_IMAGE_MODEL:
-            return transparentQwen
-                ? `This is an RGBA image with transparency. ${prompt.trim().replace(/[.!?]+$/, '')}. The image has alpha channel and the background is transparent.`
-                : prompt;
-        default: return assertNever(input);
-    }
+    return transparentQwen
+        ? `This is an RGBA image with transparency. ${prompt.trim().replace(/[.!?]+$/, '')}. The image has alpha channel and the background is transparent.`
+        : prompt;
 };
 
 function createPartialImageHandler(onPartialImage: GenerateImageInput['onPartialImage']) {
@@ -247,6 +276,7 @@ function mapGenerateBatchResults(
                 status: 'success',
                 imageUrl: `data:image/png;base64,${response.b64_json}`,
                 actualParameters: buildActualImageParameters(response, elapsedMs),
+                ...(response.localRun ? { localRun: response.localRun } : {}),
                 costLedger: buildImageCostLedger({
                     provider: costContext.provider,
                     model: costContext.model,
@@ -263,6 +293,9 @@ function mapGenerateBatchResults(
             slotIndex,
             status: 'failed',
             error: response?.error ?? 'No image data returned from image provider',
+            ...(response?.localRun ? {
+                actualParameters: { ...buildActualImageParameters(response, elapsedMs), localRun: response.localRun },
+            } : {}),
         };
     });
 }
@@ -282,6 +315,7 @@ function mapEditResult(
     return {
         imageUrl: `data:image/png;base64,${response.b64_json}`,
         actualParameters: buildActualImageParameters(response, elapsedMs),
+        ...(response.localRun ? { localRun: response.localRun } : {}),
         costLedger: buildImageCostLedger({
             provider: costContext.provider,
             model: costContext.model,

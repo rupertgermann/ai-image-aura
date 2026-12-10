@@ -1,6 +1,8 @@
 import type { ApiCostLedger, ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { hasDurableLayerStack, type EditorAdjustments } from '../editor/layers';
 import { isStoredImageModelSlug, type StoredImageModelSlug } from '../utils/openaiModels';
+import { parseLocalImageRun, type LocalImageRun } from '../local-images/LocalImageRun';
+import { buildLocalRunInputAssets, type EditorLocalRunInputs, type LocalRunInputAssets } from './localRunInputs';
 
 export type EditorLineageTargetMode = 'whole-composition' | 'selected-layers';
 
@@ -48,6 +50,7 @@ export interface EditorLineageAiEdit {
     referenceImages: EditorLineageReferenceImages;
     transformTarget: EditorLineageAiTransformTarget;
     transformMask?: EditorLineageTransformMaskAsset;
+    localRun?: LocalImageRun;
 }
 
 export interface EditorLineageAiResultLayerFact {
@@ -86,6 +89,7 @@ export interface EditorLineageMetadata extends Record<string, unknown> {
     aiResultLayerName: string | null;
     costLedger?: ApiCostLedger;
     transformMaskAsset?: EditorLineageTransformMaskAsset;
+    localRunInputs?: LocalRunInputAssets;
 }
 
 export interface EditorTimelineMetadata {
@@ -110,10 +114,12 @@ export function buildEditorLineageMetadata(input: {
     aiEditPrompt?: string | null;
     aiEditModel?: string | null;
     transformMask?: EditorLineageTransformMaskAsset | null;
+    localRun?: LocalImageRun;
+    localRunInputs?: EditorLocalRunInputs;
 }): EditorLineageMetadata {
     const layerStack = input.layerStack ?? input.savedImage.layerStack;
-    const editPrompt = normalizeString(input.aiEditPrompt);
-    const model = input.aiEditModel ?? input.sourceImage.model ?? null;
+    const editPrompt = input.localRun?.originalPrompt ?? normalizeString(input.aiEditPrompt);
+    const model = input.localRun?.model ?? input.aiEditModel ?? input.sourceImage.model ?? null;
     const referenceCount = input.savedImage.references?.length ?? 0;
     const editorAdjustment = buildEditorAdjustment(input.adjustments);
     const aiTransformTarget = {
@@ -140,7 +146,7 @@ export function buildEditorLineageMetadata(input: {
             copy: input.isCopy,
         },
         editorAdjustment,
-        aiEdit: editPrompt
+        aiEdit: editPrompt !== null
             ? {
                 prompt: editPrompt,
                 imageModel: buildEditorLineageImageModel(model),
@@ -149,6 +155,7 @@ export function buildEditorLineageMetadata(input: {
                 },
                 transformTarget: aiTransformTarget,
                 ...(transformMask ? { transformMask } : {}),
+                ...(input.localRun ? { localRun: input.localRun } : {}),
             }
             : null,
         layers,
@@ -169,7 +176,12 @@ export function buildEditorLineageMetadata(input: {
         aiResultLayerName: layers.aiResultLayer?.name ?? null,
         ...(input.costLedger ? { costLedger: input.costLedger } : {}),
         ...(transformMask ? { transformMaskAsset: transformMask } : {}),
+        ...(input.localRunInputs ? { localRunInputs: buildLocalRunInputAssets(input.localRunInputs) } : {}),
     };
+}
+
+export function readEditorLineageLocalRun(metadata: Record<string, unknown>): LocalImageRun | null {
+    return parseLocalImageRun(asRecord(metadata.aiEdit)?.localRun);
 }
 
 export function readEditorTimelineMetadata(metadata: Record<string, unknown>): EditorTimelineMetadata {

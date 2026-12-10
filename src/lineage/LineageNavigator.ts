@@ -3,6 +3,7 @@ import type { GenerateSessionStore } from '../generate-session/GenerateSession';
 import { dataURLtoFile } from '../utils/file';
 import type { LineageStore } from './LineageStore';
 import { buildEditorReplay, buildGenerateReplay, isEditorReplayable, isGenerateReplayable, type EditorReplay } from './replayLineageStep';
+import { parseLocalRunInputAssets, readExactReferenceDataUrls } from './localRunInputs';
 
 export type ReplayIntoGenerateOutcome =
     | { status: 'replayed' }
@@ -46,7 +47,10 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 ? referenceImages.count
                 : step.metadata.referenceCount;
             const knownEmpty = step.stepType !== 'autopilot-iteration' && referenceCount === 0;
-            const references = savedReferences ?? image?.references ?? (image || knownEmpty ? [] : null);
+            const exactInputs = parseLocalRunInputAssets(step.metadata.localRunInputs);
+            const references = step.metadata.localRunInputs === undefined
+                ? savedReferences ?? image?.references ?? (image || knownEmpty ? [] : null)
+                : exactInputs?.kind === 'generation' ? readExactReferenceDataUrls(exactInputs) : null;
             if (!Array.isArray(references) || !references.every((reference) => typeof reference === 'string')) {
                 return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable' };
             }
@@ -74,7 +78,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
 
             const replay = buildEditorReplay(step);
             if (!replay) {
-                return { status: 'unavailable', reason: 'This step cannot be replayed into Editor' };
+                return { status: 'unavailable', reason: 'The saved image inputs for this local edit are unavailable' };
             }
 
             return { status: 'replayed', image, replay };

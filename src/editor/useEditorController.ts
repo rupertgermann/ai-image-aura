@@ -1,7 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArchiveImage } from '../db/types';
-import { imageWorkflow, type ImageWorkflow } from '../image-workflow/ImageWorkflow';
-import type { ImageModelSlug } from '../utils/openaiModels';
+import { imageWorkflow, type ImageWorkflow, type LocalImageOptions } from '../image-workflow/ImageWorkflow';
+import { FLUX_3_IMAGE_KLEIN_IMAGE_MODEL, isNewLocalImageModelSlug, type ImageModelSlug } from '../utils/openaiModels';
+import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
+import type { EditorReplay } from '../lineage/replayLineageStep';
+import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
+import { withFluxImageBoxes } from '../generate-session/localImageOptions';
+import { dataURLtoFile, fileToDataURL } from '../utils/file';
 import { useEditorSession, type EffectTarget } from './useEditorSession';
 import { renderLayerStackToDataUrl } from './renderLayerStack';
 import { maskTransformResult } from './transformMask';
@@ -14,10 +19,13 @@ import {
 } from './aiTransform';
 import {
     hasDurableLayerStack,
+    planAiTransformTarget,
+    type AiTransformTargetPlan,
     type EditorAdjustments,
     type EditorDraft,
 } from './layers';
 import type { EditorSaveContext } from '../archive/saveArchiveImage';
+import { runLayerDecomposition } from './layerDecomposition';
 
 interface UseEditorControllerOptions {
     image: ArchiveImage | null;
@@ -25,6 +33,7 @@ interface UseEditorControllerOptions {
     model: ImageModelSlug;
     effectTarget: EffectTarget;
     maskImage?: File | Blob | null;
+    localReasoning?: LocalReasoningConfig | null;
     onSave: (updatedUrl: string, context: EditorSaveContext) => void | Promise<void>;
 }
 
@@ -34,17 +43,21 @@ export function useEditorController({
     model,
     effectTarget,
     maskImage,
+    localReasoning,
     onSave,
 }: UseEditorControllerOptions) {
     const { commitDraft, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image, effectTarget);
-    const { draft, draftLoading, adjustments, referenceImages, hasPendingImports } = session;
+    const { draft, draftLoading, adjustments, referenceImages, hasPendingImports, isCurrentDraft } = session;
     const isCanvasReady = !!draft && !draftLoading;
     const operationInProgress = useRef(false);
     const [saving, setSaving] = useState(false);
     const [aiPrompt, setAiPrompt] = useState('');
     const [aiLoading, setAiLoading] = useState(false);
+    const [decomposing, setDecomposing] = useState(false);
+    const decomposition = useRef<AbortController | null>(null);
     const [aiError, setAiError] = useState<string | null>(null);
     const [isDragging, setIsDragging] = useState(false);
+    useEffect(() => () => { decomposition.current?.abort(); }, []);
 
     const addLayerFiles = useCallback((files: File[]) => {
         if (operationInProgress.current) return;
@@ -80,8 +93,13 @@ export function useEditorController({
         onSave,
     ]);
 
-    const applyAiEdit = useCallback(async () => {
-        if (!imageCredential || !aiPrompt.trim() || !draft || !isCanvasReady || hasPendingImports() || operationInProgress.current) {
+    const applyAiEdit = useCallback(async ({ localOptions, fluxBoxesText, replay }: {
+        localOptions?: LocalImageOptions;
+        fluxBoxesText?: string;
+        replay?: EditorReplay;
+    } = {}) => {
+        if (!imageCredential || !aiPrompt.trim() || !draft || !isCanvasReady || !isCurrentDraft(draft)
+            || hasPendingImports() || operationInProgress.current) {
             return;
         }
 
@@ -98,19 +116,44 @@ export function useEditorController({
                 adjustments,
                 referenceImages,
                 maskImage,
+                localReasoning: localReasoning ?? undefined,
+                localOptions: model === FLUX_3_IMAGE_KLEIN_IMAGE_MODEL ? withFluxImageBoxes(localOptions, fluxBoxesText) : localOptions,
+                localReplay: replay?.localReplay,
+                localRunInputs: replay?.localRunInputs,
                 makeId: () => crypto.randomUUID(),
             });
 
+            if (!isCurrentDraft(draft)) return;
             commitDraft(nextDraft);
             setAiPrompt('');
             return true;
         } catch (err: unknown) {
-            setAiError(err instanceof Error ? err.message : 'AI Edit failed');
+            if (isCurrentDraft(draft)) setAiError(err instanceof Error ? err.message : 'AI Edit failed');
         } finally {
             operationInProgress.current = false;
             setAiLoading(false);
         }
-    }, [adjustments, aiPrompt, imageCredential, commitDraft, draft, hasPendingImports, isCanvasReady, maskImage, model, referenceImages]);
+    }, [adjustments, aiPrompt, imageCredential, commitDraft, draft, hasPendingImports, isCanvasReady, isCurrentDraft, localReasoning, maskImage, model, referenceImages]);
+
+    const decompose = useCallback(async (credential: string, plan: AiTransformTargetPlan, layerCount: number) => {
+        if (!draft || !isCanvasReady || !isCurrentDraft(draft) || hasPendingImports() || operationInProgress.current) return;
+
+        const controller = new AbortController();
+        operationInProgress.current = true;
+        decomposition.current = controller;
+        setDecomposing(true);
+        setAiError(null);
+        try {
+            const nextDraft = await runLayerDecomposition({ draft, plan, credential, layerCount, signal: controller.signal });
+            if (isCurrentDraft(draft)) commitDraft(nextDraft);
+        } catch (error: unknown) {
+            if (isCurrentDraft(draft)) setAiError(error instanceof Error ? error.message : 'Layer decomposition failed.');
+        } finally {
+            operationInProgress.current = false;
+            decomposition.current = null;
+            if (!controller.signal.aborted) setDecomposing(false);
+        }
+    }, [commitDraft, draft, hasPendingImports, isCanvasReady, isCurrentDraft]);
 
     const handleDragOver = useCallback((e: React.DragEvent) => {
         e.preventDefault();
@@ -139,12 +182,14 @@ export function useEditorController({
         saving,
         aiPrompt,
         setAiPrompt,
-        aiLoading,
+        aiLoading: aiLoading || decomposing,
+        decomposing,
         aiError,
         isDragging,
         isCanvasReady,
         save,
         applyAiEdit,
+        decompose,
         handleDragOver,
         handleDragLeave,
         handleDrop,
@@ -159,6 +204,10 @@ export interface RunEditorAiTransformOptions {
     adjustments: EditorAdjustments;
     referenceImages: File[];
     maskImage?: File | Blob | null;
+    localOptions?: LocalImageOptions;
+    localReasoning?: LocalReasoningConfig;
+    localReplay?: EditorReplay['localReplay'];
+    localRunInputs?: EditorLocalRunInputs;
     makeId: () => string;
     editImage?: ImageWorkflow['edit'];
     render?: AiTransformRenderer;
@@ -172,6 +221,10 @@ export async function runEditorAiTransform({
     adjustments,
     referenceImages,
     maskImage,
+    localOptions,
+    localReasoning,
+    localReplay,
+    localRunInputs,
     makeId,
     editImage = imageWorkflow.edit,
     render,
@@ -179,28 +232,39 @@ export async function runEditorAiTransform({
     if (maskImage && adjustments.filter.includes('blur(')) {
         throw new Error('Switch the composition from Soft to Normal before applying a painted mask. Composition blur changes pixels outside the mask.');
     }
-    const trimmedPrompt = prompt.trim();
-    const editInput = await renderAiTransformEditInput({
-        draft,
-        adjustments,
-        referenceImages,
-        render,
-    });
+    const editPrompt = isNewLocalImageModelSlug(model) ? prompt : prompt.trim();
+    const editInput = localRunInputs ? {
+        targetPlan: planAiTransformTarget(draft),
+        sourceImage: dataURLtoFile(localRunInputs.target, 'edit-input.png'),
+        compositionContextImage: localRunInputs.compositionContext
+            ? dataURLtoFile(localRunInputs.compositionContext, 'composition-context.png') : null,
+        referenceImages: imageWorkflow.hydrateReferences(localRunInputs.references),
+    } : await renderAiTransformEditInput({ draft, adjustments, referenceImages, render });
+    const { targetPlan, sourceImage, compositionContextImage } = editInput;
+    const sourceDimensions = localRunInputs?.targetDimensions ?? {
+        width: targetPlan.targetBounds.width,
+        height: targetPlan.targetBounds.height,
+    };
     const editResult = await editImage({
         credential: imageCredential,
         model,
-        prompt: trimmedPrompt,
-        sourceImage: editInput.sourceImage,
-        sourceDimensions: {
-            width: editInput.targetPlan.targetBounds.width,
-            height: editInput.targetPlan.targetBounds.height,
-        },
-        compositionContextImage: editInput.compositionContextImage,
+        prompt: editPrompt,
+        sourceImage,
+        sourceDimensions,
+        compositionContextImage,
         referenceImages: editInput.referenceImages,
         maskImage,
         quality: 'medium',
+        localOptions,
+        localReasoning,
+        localReplay,
     });
-    const { targetPlan, sourceImage } = editInput;
+    const exactInputs = editResult.localRun ? localRunInputs ?? {
+        target: await fileToDataURL(sourceImage),
+        targetDimensions: sourceDimensions,
+        ...(compositionContextImage ? { compositionContext: await fileToDataURL(compositionContextImage) } : {}),
+        references: await imageWorkflow.serializeReferences(editInput.referenceImages),
+    } : undefined;
     const resultUrl = maskImage
         ? await maskTransformResult({ mask: maskImage, source: sourceImage, resultUrl: editResult.imageUrl })
         : editResult.imageUrl;
@@ -214,10 +278,12 @@ export async function runEditorAiTransform({
         resultUrl,
         makeId,
         {
-            prompt: trimmedPrompt,
+            prompt: editPrompt,
             model,
             costLedger: editResult.costLedger,
             transformMask,
+            localRun: editResult.localRun,
+            localRunInputs: exactInputs,
         },
     );
 }
@@ -247,5 +313,7 @@ export function buildEditorSaveContext({
         targetIncludesBaseLayer: saveProvenance?.targetIncludesBaseLayer,
         aiResultLayerId: saveProvenance?.aiResultLayerId,
         aiResultLayerName: saveProvenance?.aiResultLayerName,
+        localRun: saveProvenance?.localRun,
+        localRunInputs: saveProvenance?.localRunInputs,
     };
 }

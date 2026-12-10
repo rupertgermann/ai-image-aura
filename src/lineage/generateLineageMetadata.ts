@@ -8,6 +8,7 @@ import {
     type NanoBananaProControls,
     type QwenImage2_1Controls,
     type Flux2Klein4bControls,
+    type NewLocalImageControls,
     type ImageModelControls,
 } from '../image-models/ImageModelControls';
 import {
@@ -20,11 +21,14 @@ import {
     assertNever,
     isRetiredImageModelSlug,
     isStoredImageModelSlug,
+    isNewLocalImageModelSlug,
     sanitizeImageModel,
     type ImageModelSlug,
     type RetiredImageModelSlug,
     type StoredImageModelSlug,
+    type NewLocalImageModelSlug,
 } from '../utils/openaiModels';
+import { buildLocalRunInputAssets, type LocalRunInputAssets } from './localRunInputs';
 
 export interface GenerateLineageDimensions {
     width: number;
@@ -52,6 +56,10 @@ export type LineageImageModel =
     | {
         slug: typeof FLUX_2_KLEIN_4B_IMAGE_MODEL;
         controls: Flux2Klein4bControls;
+    }
+    | {
+        slug: NewLocalImageModelSlug;
+        controls: NewLocalImageControls;
     };
 
 export interface GenerateLineageMetadata extends Record<string, unknown> {
@@ -74,6 +82,7 @@ export interface GenerateLineageMetadata extends Record<string, unknown> {
     referenceImages: GenerateLineageReferenceImages;
     referenceCount: number;
     referenceIds: string[];
+    localRunInputs?: LocalRunInputAssets;
 }
 
 export function buildGenerateLineageMetadata(input: {
@@ -108,6 +117,7 @@ export function buildGenerateLineageMetadata(input: {
         palette: input.image.palette ?? 'none',
         sourceArchiveImageId: input.sourceArchiveImageId,
         ...(input.image.actualParameters ? { actualParameters: input.image.actualParameters } : {}),
+        ...(input.image.actualParameters?.localRun ? { localRunInputs: buildLocalRunInputAssets(input.image.references ?? []) } : {}),
         ...(input.image.costLedger ? { costLedger: input.image.costLedger } : {}),
         referenceImages: {
             count: referenceIds.length,
@@ -123,6 +133,11 @@ function getGenerateLineageControls(
     image: ArchiveImage,
     runDraft: GenerateRunDraft | null | undefined,
 ): ImageModelControls {
+    if (isNewLocalImageModelSlug(model)) {
+        return runDraft?.model === model && runDraft.localImage
+            ? sanitizeImageModelControls(model, runDraft.localImage)
+            : sanitizeArchiveImageModelControls(model, image);
+    }
     switch (model) {
         case OPENAI_SUNBURST_IMAGE_MODEL:
         case OPENAI_IMAGE_MODEL: return sanitizeArchiveImageModelControls(model, image);
@@ -162,6 +177,9 @@ export function buildLineageImageModel(
     if (isRetiredImageModelSlug(model)) {
         return { slug: model, controls: sanitizeImageModelControls(OPENAI_IMAGE_MODEL, controls) };
     }
+    if (isNewLocalImageModelSlug(model)) {
+        return { slug: model, controls: sanitizeImageModelControls(model, controls) };
+    }
 
     switch (model) {
         case OPENAI_SUNBURST_IMAGE_MODEL:
@@ -174,6 +192,8 @@ export function buildLineageImageModel(
 }
 
 export function getLineageImageSize(model: ImageModelSlug, quality: string): string | null {
+    if (isNewLocalImageModelSlug(model)) return quality;
+
     switch (model) {
         case OPENAI_SUNBURST_IMAGE_MODEL:
         case OPENAI_IMAGE_MODEL: return null;

@@ -6,6 +6,8 @@ import { lineageStore, type LineageStore, type SaveLineageStepInput } from '../l
 import { archiveStore, type ArchiveStore } from './ArchiveStore';
 import type { GenerateRunDraft, GenerateLineageSource } from '../generate-session/GenerateSession';
 import type { EditorAdjustments } from '../editor/layers';
+import type { LocalImageRun } from '../local-images/LocalImageRun';
+import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
 
 export interface EditorSaveContext {
     isCopy: boolean;
@@ -21,6 +23,8 @@ export interface EditorSaveContext {
     aiEditPrompt?: string | null;
     aiEditModel?: string | null;
     transformMask?: EditorLineageTransformMaskAsset | null;
+    localRun?: LocalImageRun;
+    localRunInputs?: EditorLocalRunInputs;
 }
 
 export interface GenerationSaveRequest {
@@ -74,6 +78,9 @@ export async function saveArchiveImage(
             url: request.updatedUrl,
             references: context.references ?? sourceImage.references,
             costLedger: mergeApiCostLedgers(sourceImage.costLedger, context.costLedger),
+            ...(context.localRun ? {
+                actualParameters: { ...sourceImage.actualParameters, localEdit: context.localRun },
+            } : {}),
             layerStack: context.layerStack
                 ? { ...context.layerStack, adjustments: context.adjustments }
                 : undefined,
@@ -82,7 +89,7 @@ export async function saveArchiveImage(
         step = {
             archiveImageId: image.id,
             parentStepId,
-            stepType: context.aiEditPrompt?.trim() ? 'ai-edit' : context.isCopy ? 'save-as-copy' : 'overwrite',
+            stepType: context.aiEditPrompt?.trim() || context.localRun ? 'ai-edit' : context.isCopy ? 'save-as-copy' : 'overwrite',
             timestamp,
             metadata: buildEditorLineageMetadata({ ...context, sourceImage, savedImage: image }),
         };

@@ -1,6 +1,8 @@
 import { isLayerBlendMode, type ApiCostLedger, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack, type ImageAdjustments } from '../db/types';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 import type { ImageModelSlug } from '../utils/openaiModels';
+import type { LocalImageRun } from '../local-images/LocalImageRun';
+import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
 
 export const DEFAULT_HISTORY_LIMIT = 50;
 
@@ -27,6 +29,8 @@ export interface AiTransformSaveProvenance extends AiTransformTargetMetadata {
     aiResultLayerName: string | null;
     costLedger?: ApiCostLedger;
     transformMask?: EditorLineageTransformMaskAsset | null;
+    localRun?: LocalImageRun;
+    localRunInputs?: EditorLocalRunInputs;
 }
 
 export interface EditorDraft {
@@ -160,14 +164,51 @@ export function insertAiResultLayer(
     bounds: LayerBounds,
     mode: 'replace' | 'overlay',
 ): { layerStack: ArchiveLayerStack; layerId: string } {
+    const layer = createAiResultLayer(makeId(), 'AI result', assetUrl, bounds);
+    return {
+        layerStack: insertTransformLayers(layerStack, targetLayerIds, [layer], mode),
+        layerId: layer.id,
+    };
+}
+
+export function insertDecomposedLayers(
+    layerStack: ArchiveLayerStack,
+    targetLayerIds: string[],
+    assetUrls: string[],
+    makeId: () => string,
+    bounds: LayerBounds,
+) {
+    const layers = assetUrls.map((url, index) => createAiResultLayer(makeId(), `Decomposed layer ${index + 1}`, url, bounds));
+    return { layerStack: insertTransformLayers(layerStack, targetLayerIds, layers, 'replace-all'), layers };
+}
+
+function insertTransformLayers(
+    layerStack: ArchiveLayerStack,
+    targetLayerIds: string[],
+    insertedLayers: ArchiveLayer[],
+    mode: 'replace' | 'replace-all' | 'overlay',
+): ArchiveLayerStack {
     const targetIndexes = targetLayerIds
         .map((id) => layerStack.layers.findIndex((layer) => layer.id === id))
         .filter((index) => index >= 0);
     const insertIndex = targetIndexes.length ? Math.max(...targetIndexes) + 1 : layerStack.layers.length;
-    const layerId = makeId();
-    const aiLayer: ArchiveLayer = {
-        id: layerId,
-        name: 'AI result',
+    const layers = layerStack.layers.map((layer) => {
+        if (mode === 'overlay' || !targetLayerIds.includes(layer.id) || (mode === 'replace' && layer.kind === 'base')) {
+            return layer;
+        }
+        return { ...layer, visible: false };
+    });
+
+    return {
+        ...layerStack,
+        layers: [...layers.slice(0, insertIndex), ...insertedLayers, ...layers.slice(insertIndex)],
+    };
+}
+
+function createAiResultLayer(id: string, name: string, assetUrl: string, bounds: LayerBounds): ArchiveLayer {
+    return {
+        id,
+        name,
         kind: 'ai-result',
         assetUrl,
         x: bounds.x,
@@ -179,21 +220,6 @@ export function insertAiResultLayer(
         blendMode: 'normal',
         visible: true,
         locked: false,
-    };
-    const layers = layerStack.layers.map((layer) => {
-        if (mode === 'overlay' || !targetLayerIds.includes(layer.id) || layer.kind === 'base') {
-            return layer;
-        }
-
-        return { ...layer, visible: false };
-    });
-
-    return {
-        layerStack: {
-            ...layerStack,
-            layers: [...layers.slice(0, insertIndex), aiLayer, ...layers.slice(insertIndex)],
-        },
-        layerId,
     };
 }
 

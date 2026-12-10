@@ -1,6 +1,7 @@
 import type { ArchiveImage } from '../db/types';
+import { parseActualImageParameters } from '../db/actualImageParameters';
 import { DEFAULT_GENERATE_DRAFT, sanitizeGenerateDraft, type GenerateDraft, type GenerateLineageSource } from '../generate-session/GenerateSession';
-import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, assertNever, isStoredImageModelSlug, sanitizeImageModel, type ImageModelSlug } from '../utils/openaiModels';
+import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, assertNever, isStoredImageModelSlug, isNewLocalImageModelSlug, sanitizeImageModel, type ImageModelSlug } from '../utils/openaiModels';
 import { sanitizeImageModelControls } from '../image-models/ImageModelControls';
 import type { LineageStep } from './LineageStore';
 import { readLineageImageModel } from './generateLineageMetadata';
@@ -10,9 +11,12 @@ import {
     readEditorLineageEditPrompt,
     readEditorLineageImageModel,
     readEditorLineageLayers,
+    readEditorLineageLocalRun,
     readEditorLineageTransformMask,
 } from './editorLineageMetadata';
 import { dataURLtoFile } from '../utils/file';
+import { parseLocalImageReplay, type LocalImageOptions, type LocalImageReplay } from '../local-images/LocalImageRun';
+import { readEditorLocalRunInputs, type EditorLocalRunInputs } from './localRunInputs';
 
 type ReplayableStep = Pick<LineageStep, 'stepType'>;
 type GenerateReplayImageModel = NonNullable<ReturnType<typeof readLineageImageModel>>;
@@ -21,6 +25,10 @@ export interface EditorReplay {
     prompt: string | null;
     model: ImageModelSlug | null;
     mask?: { image: File; target: EditorReplayMaskTarget };
+    localOptions?: LocalImageOptions;
+    localReplay?: LocalImageReplay;
+    localRunInputs?: EditorLocalRunInputs;
+    localTargetLayerId?: string | null;
 }
 
 type EditorReplayMaskTarget =
@@ -57,10 +65,20 @@ export function buildEditorReplay(step: LineageStep): EditorReplay | null {
             : { kind: 'legacy' };
 
     const model = readEditorLineageImageModel(step.metadata)?.slug;
+    const localRun = readEditorLineageLocalRun(step.metadata);
+    const localRunInputs = readEditorLocalRunInputs(step.metadata.localRunInputs);
+    if (localRun && (!localRunInputs || localRun.model === QWEN_IMAGE_LAYERED_IMAGE_MODEL)) return null;
+
     return {
-        prompt: readEditorLineageEditPrompt(step.metadata),
-        model: model ? sanitizeImageModel(model) : null,
+        prompt: localRun?.originalPrompt ?? readEditorLineageEditPrompt(step.metadata),
+        model: localRun?.model ?? (model ? sanitizeImageModel(model) : null),
         ...(dataUrl ? { mask: { image: dataURLtoFile(dataUrl, 'transform-mask.png'), target } } : {}),
+        ...(localRun && localRunInputs ? {
+            localOptions: localRun.options,
+            localReplay: parseLocalImageReplay(localRun) ?? undefined,
+            localRunInputs,
+            ...(targetMode === 'selected-layers' ? { localTargetLayerId: resultId ?? null } : {}),
+        } : {}),
     };
 }
 
@@ -72,16 +90,22 @@ export function buildGenerateReplay(image: ArchiveImage | null, step: LineageSte
     const typedImageModel = replayMetadata.imageModel;
     const model = sanitizeImageModel(typedImageModel?.slug ?? replayMetadata.model ?? image?.model);
     const replayAspectRatio = replayMetadata.aspectRatio ?? image?.aspectRatio;
+    const actualParameters = parseActualImageParameters(step.metadata.actualParameters);
+    const localRun = actualParameters?.localRun?.model === model ? actualParameters.localRun : null;
 
     return {
         draft: sanitizeGenerateDraft({
             ...DEFAULT_GENERATE_DRAFT,
             model,
-            prompt: replayMetadata.prompt ?? image?.prompt ?? '',
+            prompt: localRun?.originalPrompt ?? replayMetadata.prompt ?? image?.prompt ?? '',
             style: replayMetadata.style ?? image?.style ?? 'none',
             lighting: replayMetadata.lighting ?? image?.lighting ?? 'none',
             palette: replayMetadata.palette ?? image?.palette ?? 'none',
             ...resolveReplayControls(model, typedImageModel, replayMetadata, image, replayAspectRatio),
+            ...(localRun ? {
+                localOptions: localRun.options,
+                localReplay: parseLocalImageReplay(localRun) ?? undefined,
+            } : {}),
             isSaved: false,
         }),
         lineageSource: {
@@ -97,13 +121,20 @@ function resolveReplayControls(
     metadata: GenerateReplayMetadata,
     image: ArchiveImage | null,
     replayAspectRatio: string | undefined,
-): Pick<GenerateDraft, 'gptImage' | 'nanoBananaPro' | 'qwenImage2_1' | 'flux2Klein4b'> {
+): Pick<GenerateDraft, 'gptImage' | 'nanoBananaPro' | 'qwenImage2_1' | 'flux2Klein4b' | 'localImage'> {
     const defaults = {
         gptImage: DEFAULT_GENERATE_DRAFT.gptImage,
         nanoBananaPro: DEFAULT_GENERATE_DRAFT.nanoBananaPro,
         qwenImage2_1: DEFAULT_GENERATE_DRAFT.qwenImage2_1,
         flux2Klein4b: DEFAULT_GENERATE_DRAFT.flux2Klein4b,
     };
+    if (isNewLocalImageModelSlug(model)) {
+        const controls = typedImageModel?.slug === model ? typedImageModel.controls : {
+            aspectRatio: replayAspectRatio,
+            imageSize: metadata.imageSize ?? image?.quality,
+        };
+        return { ...defaults, localImage: { ...sanitizeImageModelControls(model, controls), batchSize: 1 } };
+    }
     switch (model) {
         case OPENAI_SUNBURST_IMAGE_MODEL:
         case OPENAI_IMAGE_MODEL:

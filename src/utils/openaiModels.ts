@@ -22,6 +22,13 @@ export const OPENAI_SUNBURST_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
 export const NANO_BANANA_PRO_IMAGE_MODEL = 'nano-banana-pro';
 export const QWEN_IMAGE_2_1_IMAGE_MODEL = 'qwen-image-2.1';
 export const FLUX_2_KLEIN_4B_IMAGE_MODEL = 'flux-2-klein-4b';
+export const Z_IMAGE_TURBO_IMAGE_MODEL = 'z-image-turbo';
+export const KREA_2_TURBO_IMAGE_MODEL = 'krea-2-turbo';
+export const MOSS_IMAGE_SFT_IMAGE_MODEL = 'moss-image-sft';
+export const FLUX_3_IMAGE_KLEIN_IMAGE_MODEL = 'flux-3-image-klein';
+export const MINIMAX_H3_IMAGE_MODEL = 'minimax-h3-image';
+export const IDEOGRAM_4_6_DEV_IMAGE_MODEL = 'ideogram-4.6-dev';
+export const QWEN_IMAGE_LAYERED_IMAGE_MODEL = 'qwen-image-layered';
 export const DEFAULT_IMAGE_MODEL = OPENAI_IMAGE_MODEL;
 export const OPENAI_RESPONSES_MODEL = 'gpt-6.2-sol';
 export const GEMINI_FLASH_REASONING_MODEL = 'gemini-2.5-flash';
@@ -32,6 +39,13 @@ export type NanoBananaImageSize = '1K' | '2K' | '4K';
 export type LocalAspectRatio = '1:1' | '4:3' | '3:4' | '3:2' | '2:3' | '16:9' | '9:16';
 export type LocalImageSize = '768' | '1K' | '2K';
 
+export interface ImageModelOperations {
+    generation: boolean;
+    edits: boolean;
+    layerDecomposition: boolean;
+    transformMask: boolean;
+}
+
 export interface ImageModelConfig {
     slug: string;
     provider: Provider;
@@ -41,11 +55,12 @@ export interface ImageModelConfig {
         generate: string;
         edit: string;
     };
-    capabilities: {
-        transformMask: boolean;
+    capabilities: Pick<ImageModelOperations, 'transformMask'> & Partial<Omit<ImageModelOperations, 'transformMask'>> & {
         partialImageStreaming: boolean;
     };
 }
+
+const GENERATION_AND_EDITS = { generation: true, edits: true, layerDecomposition: false };
 
 const OPENAI_IMAGE_CONFIG = {
     provider: OPENAI_PROVIDER,
@@ -54,10 +69,57 @@ const OPENAI_IMAGE_CONFIG = {
         edit: 'https://api.openai.com/v1/images/edits',
     },
     capabilities: {
+        ...GENERATION_AND_EDITS,
         transformMask: true,
         partialImageStreaming: true,
     },
 } as const;
+
+const LOCAL_IMAGE_ENDPOINTS = {
+    generate: '/v1/images/generations',
+    edit: '/v1/images/edits',
+};
+
+function localImageConfig<Slug extends string>(slug: Slug, label: string, operations: Partial<ImageModelOperations> = {}) {
+    return {
+        slug,
+        provider: LOCAL_PROVIDER,
+        apiModel: slug,
+        label,
+        endpoints: LOCAL_IMAGE_ENDPOINTS,
+        capabilities: {
+            ...GENERATION_AND_EDITS,
+            transformMask: false,
+            ...operations,
+            partialImageStreaming: false,
+        },
+    } satisfies ImageModelConfig;
+}
+
+const NEW_LOCAL_IMAGE_MODELS = {
+    [Z_IMAGE_TURBO_IMAGE_MODEL]: localImageConfig(Z_IMAGE_TURBO_IMAGE_MODEL, 'Z-Image-Turbo', { edits: false }),
+    [KREA_2_TURBO_IMAGE_MODEL]: localImageConfig(KREA_2_TURBO_IMAGE_MODEL, 'Krea 2 Turbo', { edits: false }),
+    [MOSS_IMAGE_SFT_IMAGE_MODEL]: localImageConfig(MOSS_IMAGE_SFT_IMAGE_MODEL, 'MOSS-Image-SFT', { edits: false }),
+    [FLUX_3_IMAGE_KLEIN_IMAGE_MODEL]: localImageConfig(FLUX_3_IMAGE_KLEIN_IMAGE_MODEL, 'FLUX 3 Image Klein'),
+    [MINIMAX_H3_IMAGE_MODEL]: localImageConfig(MINIMAX_H3_IMAGE_MODEL, 'MiniMax-H3-Image'),
+    [IDEOGRAM_4_6_DEV_IMAGE_MODEL]: localImageConfig(IDEOGRAM_4_6_DEV_IMAGE_MODEL, 'Ideogram 4.6 dev'),
+    [QWEN_IMAGE_LAYERED_IMAGE_MODEL]: localImageConfig(QWEN_IMAGE_LAYERED_IMAGE_MODEL, 'Qwen-Image-Layered', {
+        generation: false,
+        edits: false,
+        layerDecomposition: true,
+    }),
+};
+
+export type NewLocalImageModelSlug = keyof typeof NEW_LOCAL_IMAGE_MODELS;
+export type LocalImageModelSlug = NewLocalImageModelSlug | typeof QWEN_IMAGE_2_1_IMAGE_MODEL | typeof FLUX_2_KLEIN_4B_IMAGE_MODEL;
+
+export function isNewLocalImageModelSlug(value: unknown): value is NewLocalImageModelSlug {
+    return typeof value === 'string' && Object.hasOwn(NEW_LOCAL_IMAGE_MODELS, value);
+}
+
+export function isLocalImageModelSlug(value: unknown): value is LocalImageModelSlug {
+    return value === QWEN_IMAGE_2_1_IMAGE_MODEL || value === FLUX_2_KLEIN_4B_IMAGE_MODEL || isNewLocalImageModelSlug(value);
+}
 
 export const IMAGE_MODEL_REGISTRY = {
     [OPENAI_IMAGE_MODEL]: {
@@ -82,38 +144,14 @@ export const IMAGE_MODEL_REGISTRY = {
             edit: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent',
         },
         capabilities: {
+            ...GENERATION_AND_EDITS,
             transformMask: false,
             partialImageStreaming: false,
         },
     },
-    [QWEN_IMAGE_2_1_IMAGE_MODEL]: {
-        slug: QWEN_IMAGE_2_1_IMAGE_MODEL,
-        provider: LOCAL_PROVIDER,
-        apiModel: QWEN_IMAGE_2_1_IMAGE_MODEL,
-        label: 'Qwen Image 2.1',
-        endpoints: {
-            generate: '/v1/images/generations',
-            edit: '/v1/images/edits',
-        },
-        capabilities: {
-            transformMask: true,
-            partialImageStreaming: false,
-        },
-    },
-    [FLUX_2_KLEIN_4B_IMAGE_MODEL]: {
-        slug: FLUX_2_KLEIN_4B_IMAGE_MODEL,
-        provider: LOCAL_PROVIDER,
-        apiModel: FLUX_2_KLEIN_4B_IMAGE_MODEL,
-        label: 'FLUX.2 klein 4B',
-        endpoints: {
-            generate: '/v1/images/generations',
-            edit: '/v1/images/edits',
-        },
-        capabilities: {
-            transformMask: true,
-            partialImageStreaming: false,
-        },
-    },
+    [QWEN_IMAGE_2_1_IMAGE_MODEL]: localImageConfig(QWEN_IMAGE_2_1_IMAGE_MODEL, 'Qwen Image 2.1', { transformMask: true }),
+    ...NEW_LOCAL_IMAGE_MODELS,
+    [FLUX_2_KLEIN_4B_IMAGE_MODEL]: localImageConfig(FLUX_2_KLEIN_4B_IMAGE_MODEL, 'FLUX.2 klein 4B', { transformMask: true }),
 } as const satisfies Record<string, ImageModelConfig>;
 
 export type ImageModelSlug = keyof typeof IMAGE_MODEL_REGISTRY;
@@ -172,7 +210,7 @@ export type HostedReasoningModelSlug = Exclude<ReasoningModelSlug, typeof LOCAL_
 export type ReasoningModelConfig = (typeof REASONING_MODEL_REGISTRY)[ReasoningModelSlug];
 export type StoredReasoningModelSlug = ReasoningModelSlug | 'gpt-5.4' | 'gpt-6-sol';
 
-export function resolveImageModelConfig(slug: string = DEFAULT_IMAGE_MODEL): ImageModelConfig {
+export function resolveImageModelConfig(slug: string = DEFAULT_IMAGE_MODEL): (typeof IMAGE_MODEL_REGISTRY)[ImageModelSlug] {
     if (!isImageModelSlug(slug)) {
         throw new Error(`Unknown image model: ${slug}`);
     }

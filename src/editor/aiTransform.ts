@@ -1,11 +1,14 @@
 import type { ApiCostLedger, ArchiveLayerStack } from '../db/types';
 import { getImageModelReferenceLimitMessage } from '../image-models/ImageModelControls';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
+import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
+import type { LocalImageRun } from '../local-images/LocalImageRun';
 import { IMAGE_MODEL_REGISTRY, LOCAL_PROVIDER, type ImageModelSlug } from '../utils/openaiModels';
 import { fileToDataURL } from '../utils/file';
 import {
     insertAiResultLayer,
     planAiTransformTarget,
+    DEFAULT_ADJUSTMENTS,
     type AiTransformTargetPlan,
     type AiTransformSaveProvenance,
     type EditorAdjustments,
@@ -39,6 +42,8 @@ export interface AiTransformProvenanceInput {
     model: ImageModelSlug;
     costLedger?: ApiCostLedger;
     transformMask?: EditorLineageTransformMaskAsset | null;
+    localRun?: LocalImageRun;
+    localRunInputs?: EditorLocalRunInputs;
 }
 
 export function getAiTransformReferenceWarning(model: ImageModelSlug, referenceCount: number, draft: EditorDraft | null): string | null {
@@ -55,9 +60,7 @@ export async function renderAiTransformEditInput({
     render = renderLayerStackToBlob,
 }: RenderAiTransformEditInputOptions): Promise<RenderedAiTransformEditInput> {
     const targetPlan = planAiTransformTarget(draft);
-    const sourceLayerStack = buildAiTransformSourceLayerStack(draft.layerStack, targetPlan);
-    // Global adjustments remain editable and apply once to the returned layer.
-    const sourceImage = await render(sourceLayerStack, { brightness: 100, contrast: 100, saturation: 100, filter: 'none' }, targetPlan.targetBounds);
+    const sourceImage = await renderAiTransformTarget(draft, targetPlan, render);
     const compositionContextImage = targetPlan.requiresCompositionContext
         ? blobToFile(
             await render(draft.layerStack, adjustments, getWholeCompositionBounds(draft.layerStack)),
@@ -71,6 +74,16 @@ export async function renderAiTransformEditInput({
         compositionContextImage,
         referenceImages,
     };
+}
+
+export function renderAiTransformTarget(
+    draft: EditorDraft,
+    targetPlan: AiTransformTargetPlan,
+    render: AiTransformRenderer = renderLayerStackToBlob,
+) {
+    const sourceLayerStack = buildAiTransformSourceLayerStack(draft.layerStack, targetPlan);
+    // Composition adjustments remain editable and apply once to the returned layers.
+    return render(sourceLayerStack, DEFAULT_ADJUSTMENTS, targetPlan.targetBounds);
 }
 
 export function applyAiTransformResultToDraft(
@@ -98,6 +111,8 @@ export function applyAiTransformResultToDraft(
                 aiEditModel: provenanceInput.model,
                 ...(provenanceInput.costLedger ? { costLedger: provenanceInput.costLedger } : {}),
                 ...(provenanceInput.transformMask ? { transformMask: provenanceInput.transformMask } : {}),
+                ...(provenanceInput.localRun ? { localRun: provenanceInput.localRun } : {}),
+                ...(provenanceInput.localRunInputs ? { localRunInputs: provenanceInput.localRunInputs } : {}),
                 targetMode: targetPlan.metadata.targetMode,
                 targetLayerCount: targetPlan.metadata.targetLayerCount,
                 targetIncludesBaseLayer: targetPlan.metadata.targetIncludesBaseLayer,

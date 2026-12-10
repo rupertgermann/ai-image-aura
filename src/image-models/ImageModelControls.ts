@@ -7,13 +7,24 @@ import {
     OPENAI_SUNBURST_IMAGE_MODEL,
     QWEN_IMAGE_2_1_IMAGE_MODEL,
     FLUX_2_KLEIN_4B_IMAGE_MODEL,
+    FLUX_3_IMAGE_KLEIN_IMAGE_MODEL,
+    IDEOGRAM_4_6_DEV_IMAGE_MODEL,
+    KREA_2_TURBO_IMAGE_MODEL,
+    MINIMAX_H3_IMAGE_MODEL,
+    MOSS_IMAGE_SFT_IMAGE_MODEL,
+    QWEN_IMAGE_LAYERED_IMAGE_MODEL,
+    Z_IMAGE_TURBO_IMAGE_MODEL,
     assertNever,
+    isImageModelSlug,
+    isNewLocalImageModelSlug,
+    type ImageModelOperations,
     type ImageModelSlug,
     type NanoBananaAspectRatio,
     type NanoBananaImageSize,
     type Provider,
     type LocalAspectRatio,
     type LocalImageSize,
+    type NewLocalImageModelSlug,
 } from '../utils/openaiModels';
 
 export const NANO_REFERENCE_LIMIT = 14;
@@ -45,13 +56,15 @@ export type Flux2Klein4bControls = {
     batchSize: number;
 };
 
+export type NewLocalImageControls = Flux2Klein4bControls;
 export type ImageModelControls = GptImageControls | NanoBananaProControls | QwenImage2_1Controls | Flux2Klein4bControls;
 
 export type ImageModelSelection =
     | { model: typeof OPENAI_IMAGE_MODEL | typeof OPENAI_SUNBURST_IMAGE_MODEL; controls: GptImageControls }
     | { model: typeof NANO_BANANA_PRO_IMAGE_MODEL; controls: NanoBananaProControls }
     | { model: typeof QWEN_IMAGE_2_1_IMAGE_MODEL; controls: QwenImage2_1Controls }
-    | { model: typeof FLUX_2_KLEIN_4B_IMAGE_MODEL; controls: Flux2Klein4bControls };
+    | { model: typeof FLUX_2_KLEIN_4B_IMAGE_MODEL; controls: Flux2Klein4bControls }
+    | { model: NewLocalImageModelSlug; controls: NewLocalImageControls };
 
 export type ImageModelControlId = 'quality' | 'size' | 'background' | 'batchSize' | 'aspectRatio' | 'imageSize';
 
@@ -78,6 +91,7 @@ export interface ImageModelGenerateControl {
 export interface ImageModelGenerateReferenceRunPlan<T> {
     providerReferenceImages: T[];
     referenceLimitMessage: string | null;
+    referenceLimitError?: string;
 }
 
 interface ImageModelControlFacts {
@@ -106,6 +120,27 @@ const LOCAL_SIZE_TABLE: Record<LocalAspectRatio, Record<LocalImageSize, string>>
     '16:9': { '768': '1024x576', '1K': '1376x768', '2K': '2752x1536' },
     '9:16': { '768': '576x1024', '1K': '768x1376', '2K': '1536x2752' },
 };
+
+function newLocalControlFacts(referenceLimit: number, imageSizes: LocalImageSize[] = ['1K']): ImageModelControlFacts {
+    return {
+        defaults: { aspectRatio: '1:1', imageSize: '1K', batchSize: 1 },
+        generateControls: [
+            {
+                id: 'aspectRatio', label: 'ASPECT RATIO', kind: 'select',
+                options: LOCAL_ASPECT_RATIOS.map((value) => ({ value, label: value })),
+            },
+            ...(imageSizes.length > 1 ? [{
+                id: 'imageSize', label: 'RESOLUTION', kind: 'toggle',
+                options: imageSizes.map((value) => ({ value, label: value })),
+            } satisfies ImageModelGenerateControl] : []),
+            {
+                id: 'batchSize', label: 'BATCH SIZE', kind: 'select',
+                options: ['1', '2', '3', '4'].map((value) => ({ value, label: value })),
+            },
+        ],
+        referenceLimit,
+    };
+}
 
 const GPT_IMAGE_CONTROL_FACTS = {
     defaults: {
@@ -293,18 +328,28 @@ export const IMAGE_MODEL_CONTROL_FACTS = {
         ],
         referenceLimit: FLUX_2_KLEIN_REFERENCE_LIMIT,
     },
+    [Z_IMAGE_TURBO_IMAGE_MODEL]: newLocalControlFacts(0),
+    [KREA_2_TURBO_IMAGE_MODEL]: newLocalControlFacts(0),
+    [MOSS_IMAGE_SFT_IMAGE_MODEL]: newLocalControlFacts(0),
+    [FLUX_3_IMAGE_KLEIN_IMAGE_MODEL]: newLocalControlFacts(10, ['1K', '2K']),
+    [MINIMAX_H3_IMAGE_MODEL]: newLocalControlFacts(4),
+    // Ideogram's limit is a token budget based on the resized images, evaluated by the adapter.
+    [IDEOGRAM_4_6_DEV_IMAGE_MODEL]: { ...newLocalControlFacts(0), referenceLimit: null },
+    [QWEN_IMAGE_LAYERED_IMAGE_MODEL]: { ...newLocalControlFacts(0), generateControls: [] },
 } as const satisfies Record<ImageModelSlug, ImageModelControlFacts>;
 
 export function getDefaultImageModelControls(model: typeof OPENAI_IMAGE_MODEL | typeof OPENAI_SUNBURST_IMAGE_MODEL): GptImageControls;
 export function getDefaultImageModelControls(model: typeof NANO_BANANA_PRO_IMAGE_MODEL): NanoBananaProControls;
 export function getDefaultImageModelControls(model: typeof QWEN_IMAGE_2_1_IMAGE_MODEL): QwenImage2_1Controls;
 export function getDefaultImageModelControls(model: typeof FLUX_2_KLEIN_4B_IMAGE_MODEL): Flux2Klein4bControls;
+export function getDefaultImageModelControls(model: NewLocalImageModelSlug): NewLocalImageControls;
 export function getDefaultImageModelControls(model: ImageModelSlug): ImageModelControls;
 export function getDefaultImageModelControls(model: ImageModelSlug): ImageModelControls {
     return { ...IMAGE_MODEL_CONTROL_FACTS[model].defaults };
 }
 
-export function getImageModelDraftKey(model: ImageModelSlug): 'gptImage' | 'nanoBananaPro' | 'qwenImage2_1' | 'flux2Klein4b' {
+export function getImageModelDraftKey(model: ImageModelSlug): 'gptImage' | 'nanoBananaPro' | 'qwenImage2_1' | 'flux2Klein4b' | 'localImage' {
+    if (isNewLocalImageModelSlug(model)) return 'localImage';
     switch (model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL: return 'gptImage';
@@ -327,7 +372,7 @@ export function getImageModelUiChoices(): Array<{
     label: string;
     provider: Provider;
 }> {
-    return (Object.keys(IMAGE_MODEL_REGISTRY) as ImageModelSlug[]).map((slug) => {
+    return Object.keys(IMAGE_MODEL_REGISTRY).filter(isImageModelSlug).map((slug) => {
         const config = IMAGE_MODEL_REGISTRY[slug];
         return {
             slug,
@@ -337,8 +382,16 @@ export function getImageModelUiChoices(): Array<{
     });
 }
 
-export function imageModelSupportsTransformMask(model: ImageModelSlug): boolean {
-    return IMAGE_MODEL_REGISTRY[model].capabilities.transformMask;
+export function imageModelSupportsGeneration(model: ImageModelSlug): boolean {
+    return IMAGE_MODEL_REGISTRY[model].capabilities.generation;
+}
+
+export function imageModelSupportsEdit(model: ImageModelSlug): boolean {
+    return IMAGE_MODEL_REGISTRY[model].capabilities.edits;
+}
+
+export function imageModelSupportsTransformMask(model: ImageModelSlug, discovered?: ImageModelOperations): boolean {
+    return discovered?.transformMask ?? IMAGE_MODEL_REGISTRY[model].capabilities.transformMask;
 }
 
 export function sanitizeImageModelControls(
@@ -361,6 +414,7 @@ export function sanitizeImageModelControls(
     value: unknown,
     fallback?: Flux2Klein4bControls,
 ): Flux2Klein4bControls;
+export function sanitizeImageModelControls(model: NewLocalImageModelSlug, value: unknown, fallback?: NewLocalImageControls): NewLocalImageControls;
 export function sanitizeImageModelControls(
     model: ImageModelSlug,
     value: unknown,
@@ -372,6 +426,16 @@ export function sanitizeImageModelControls(
     fallback: ImageModelControls = getDefaultImageModelControls(model),
 ): ImageModelControls {
     const record = asRecord(value);
+    if (isNewLocalImageModelSlug(model)) {
+        const controls = asKleinControls(fallback);
+        const size = coerceLocalImageSize(record?.imageSize, controls.imageSize);
+        const sizeControl = IMAGE_MODEL_CONTROL_FACTS[model].generateControls.find(({ id }) => id === 'imageSize');
+        return {
+            aspectRatio: coerceLocalAspectRatio(record?.aspectRatio, controls.aspectRatio),
+            imageSize: sizeControl?.options.some(({ value }) => value === size) ? size : '1K',
+            batchSize: coerceGptBatchSize(record?.batchSize, controls.batchSize),
+        };
+    }
     switch (model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL: {
@@ -416,8 +480,10 @@ export function sanitizeArchiveImageModelControls(model: typeof OPENAI_IMAGE_MOD
 export function sanitizeArchiveImageModelControls(model: typeof NANO_BANANA_PRO_IMAGE_MODEL, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): NanoBananaProControls;
 export function sanitizeArchiveImageModelControls(model: typeof QWEN_IMAGE_2_1_IMAGE_MODEL, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): QwenImage2_1Controls;
 export function sanitizeArchiveImageModelControls(model: typeof FLUX_2_KLEIN_4B_IMAGE_MODEL, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): Flux2Klein4bControls;
+export function sanitizeArchiveImageModelControls(model: NewLocalImageModelSlug, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): NewLocalImageControls;
 export function sanitizeArchiveImageModelControls(model: ImageModelSlug, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): ImageModelControls;
 export function sanitizeArchiveImageModelControls(model: ImageModelSlug, image: Pick<ArchiveImage, 'quality' | 'aspectRatio' | 'background'>): ImageModelControls {
+    if (isNewLocalImageModelSlug(model)) return sanitizeImageModelControls(model, { aspectRatio: image.aspectRatio, imageSize: image.quality });
     switch (model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL:
@@ -447,6 +513,11 @@ export function sanitizeArchiveImageModelControls(model: ImageModelSlug, image: 
 }
 
 export function coerceImageModelControlValue(model: ImageModelSlug, controlId: string, value: unknown): string | number {
+    if (isNewLocalImageModelSlug(model)) {
+        const controls = sanitizeImageModelControls(model, { [controlId]: value });
+        if (controlId === 'aspectRatio' || controlId === 'imageSize' || controlId === 'batchSize') return controls[controlId];
+        return '';
+    }
     switch (model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL: {
@@ -484,6 +555,15 @@ export function coerceImageModelControlValue(model: ImageModelSlug, controlId: s
 }
 
 export function buildImageModelArchiveFields(model: ImageModelSlug, controls: unknown): ImageModelArchiveFields {
+    if (isNewLocalImageModelSlug(model)) {
+        const { aspectRatio, imageSize } = sanitizeImageModelControls(model, controls);
+        return {
+            quality: imageSize,
+            aspectRatio,
+            background: 'auto',
+            ...getExactDimensions(LOCAL_SIZE_TABLE[aspectRatio][imageSize]),
+        };
+    }
     switch (model) {
         case OPENAI_IMAGE_MODEL:
         case OPENAI_SUNBURST_IMAGE_MODEL: {
@@ -539,6 +619,7 @@ export function mapImageModelGenerateProviderRequest(
     referenceImages: File[],
 ) {
     const referenceRunPlan = buildImageModelGenerateReferenceRunPlan(input.model, referenceImages);
+    if (referenceRunPlan.referenceLimitError) throw new Error(referenceRunPlan.referenceLimitError);
 
     switch (input.model) {
         case OPENAI_IMAGE_MODEL:
@@ -550,6 +631,13 @@ export function mapImageModelGenerateProviderRequest(
             };
         case QWEN_IMAGE_2_1_IMAGE_MODEL:
         case FLUX_2_KLEIN_4B_IMAGE_MODEL:
+        case Z_IMAGE_TURBO_IMAGE_MODEL:
+        case KREA_2_TURBO_IMAGE_MODEL:
+        case MOSS_IMAGE_SFT_IMAGE_MODEL:
+        case FLUX_3_IMAGE_KLEIN_IMAGE_MODEL:
+        case MINIMAX_H3_IMAGE_MODEL:
+        case IDEOGRAM_4_6_DEV_IMAGE_MODEL:
+        case QWEN_IMAGE_LAYERED_IMAGE_MODEL:
             return {
                 size: LOCAL_SIZE_TABLE[input.controls.aspectRatio][input.controls.imageSize],
                 batchSize: input.controls.batchSize,
@@ -571,10 +659,9 @@ export function mapImageModelEditProviderRequest(
         sourceDimensions?: { width: number; height: number };
     },
 ) {
-    const referenceImages = [
-        ...(input.compositionContextImage ? [input.compositionContextImage] : []),
-        ...limitReferenceImagesForImageModel(model, input.referenceImages),
-    ];
+    const plan = buildImageModelEditReferenceRunPlan(model, input);
+    if (plan.referenceLimitError) throw new Error(plan.referenceLimitError);
+    const referenceImages = plan.providerReferenceImages;
 
     switch (model) {
         case OPENAI_IMAGE_MODEL:
@@ -583,7 +670,7 @@ export function mapImageModelEditProviderRequest(
                 quality: coerceImageQuality(input.quality, 'medium'),
                 size: '1024x1024',
                 background: 'auto' as ImageBackground,
-                referenceImages: [input.sourceImage, ...referenceImages],
+                referenceImages,
             };
         case NANO_BANANA_PRO_IMAGE_MODEL: {
             const controls = sanitizeImageModelControls(model, {
@@ -594,33 +681,66 @@ export function mapImageModelEditProviderRequest(
                 aspectRatio: controls.aspectRatio,
                 imageSize: controls.imageSize,
                 preserveSourceDimensions: true,
-                referenceImages: [input.sourceImage, ...referenceImages],
+                referenceImages,
             };
         }
         case QWEN_IMAGE_2_1_IMAGE_MODEL:
-        case FLUX_2_KLEIN_4B_IMAGE_MODEL: {
-            const size = getLocalEditSize(input.sourceDimensions);
+        case FLUX_2_KLEIN_4B_IMAGE_MODEL:
+        case FLUX_3_IMAGE_KLEIN_IMAGE_MODEL:
+        case MINIMAX_H3_IMAGE_MODEL: {
+            const size = getLocalEditSize(input.sourceDimensions, model === MINIMAX_H3_IMAGE_MODEL ? 64 : 32);
             return {
                 ...(size ? { size } : {}),
-                referenceImages: [input.sourceImage, ...referenceImages].slice(0, IMAGE_MODEL_CONTROL_FACTS[model].referenceLimit),
+                referenceImages,
             };
         }
+        case IDEOGRAM_4_6_DEV_IMAGE_MODEL:
+            return { referenceImages };
+        case Z_IMAGE_TURBO_IMAGE_MODEL:
+        case KREA_2_TURBO_IMAGE_MODEL:
+        case MOSS_IMAGE_SFT_IMAGE_MODEL:
+        case QWEN_IMAGE_LAYERED_IMAGE_MODEL:
+            throw new Error(`${IMAGE_MODEL_REGISTRY[model].label} does not support reference edits.`);
         default: return assertNever(model);
     }
 }
 
 export function limitReferenceImagesForImageModel<T>(model: ImageModelSlug, referenceImages: T[]): T[] {
     const limit = IMAGE_MODEL_CONTROL_FACTS[model].referenceLimit;
-    return limit === null ? referenceImages : referenceImages.slice(0, limit);
+    return limit === null || (limit > 0 && isNewLocalImageModelSlug(model)) ? referenceImages : referenceImages.slice(0, limit);
 }
 
 export function buildImageModelGenerateReferenceRunPlan<T>(
     model: ImageModelSlug,
     referenceImages: T[],
 ): ImageModelGenerateReferenceRunPlan<T> {
+    return buildReferenceRunPlan(model, referenceImages, 'generation', []);
+}
+
+export function buildImageModelEditReferenceRunPlan<T>(
+    model: ImageModelSlug,
+    input: { sourceImage: T; compositionContextImage?: T | null; referenceImages: T[] },
+): ImageModelGenerateReferenceRunPlan<T> {
+    const leadingImages = input.compositionContextImage == null ? [input.sourceImage] : [input.sourceImage, input.compositionContextImage];
+    return buildReferenceRunPlan(model, input.referenceImages, 'AI transforms', leadingImages);
+}
+
+function buildReferenceRunPlan<T>(
+    model: ImageModelSlug,
+    references: T[],
+    context: string,
+    leadingImages: T[],
+): ImageModelGenerateReferenceRunPlan<T> {
+    const limit = IMAGE_MODEL_CONTROL_FACTS[model].referenceLimit;
+    const message = getImageModelReferenceLimitMessage(model, references.length, context, leadingImages.length);
+    const ordered = [...leadingImages, ...limitReferenceImagesForImageModel(model, references)];
+    const providerReferenceImages = limit !== null && (model === QWEN_IMAGE_2_1_IMAGE_MODEL || model === FLUX_2_KLEIN_4B_IMAGE_MODEL)
+        ? ordered.slice(0, limit)
+        : ordered;
     return {
-        providerReferenceImages: limitReferenceImagesForImageModel(model, referenceImages),
-        referenceLimitMessage: getImageModelReferenceLimitMessage(model, referenceImages.length, 'generation'),
+        providerReferenceImages,
+        referenceLimitMessage: message,
+        ...(message && limit !== 0 && isNewLocalImageModelSlug(model) ? { referenceLimitError: message } : {}),
     };
 }
 
@@ -639,6 +759,12 @@ export function getImageModelReferenceLimitMessage(
         return null;
     }
 
+    if (isNewLocalImageModelSlug(model)) {
+        if (limit === 0) return `${IMAGE_MODEL_REGISTRY[model].label} uses text only. Your selected references will be kept for other models.`;
+        const total = referenceCount + reservedImageCount;
+        const scope = reservedImageCount ? ' including the target and any composition context' : '';
+        return `${IMAGE_MODEL_REGISTRY[model].label} accepts at most ${limit} images for ${context}${scope}. This request has ${total}.`;
+    }
     return `${IMAGE_MODEL_REGISTRY[model].label} uses the first ${userReferenceLimit} reference images for ${context}.`;
 }
 
@@ -648,7 +774,7 @@ export function getImageModelReferenceCapacityMessage(
     context: string,
 ): string | null {
     const limit = IMAGE_MODEL_CONTROL_FACTS[model].referenceLimit;
-    if (limit === null || referenceCount < limit) {
+    if (limit === null || referenceCount < limit || isNewLocalImageModelSlug(model)) {
         return null;
     }
 
@@ -760,7 +886,7 @@ function coerceQwenBackground(value: unknown, fallback: QwenImage2_1Controls['ba
         : fallback;
 }
 
-function getLocalEditSize(dimensions: { width: number; height: number } | undefined): string | undefined {
+function getLocalEditSize(dimensions: { width: number; height: number } | undefined, minimumEdge: number): string | undefined {
     if (!dimensions || !Number.isFinite(dimensions.width) || !Number.isFinite(dimensions.height)
         || dimensions.width <= 0 || dimensions.height <= 0) {
         return undefined;
@@ -770,6 +896,7 @@ function getLocalEditSize(dimensions: { width: number; height: number } | undefi
     const snap = (edge: number) => Math.max(32, Math.min(Math.round(edge * scale / 32), Math.floor(edge / 32)) * 32);
     let width = snap(dimensions.width);
     let height = snap(dimensions.height);
+    if (Math.min(width, height) < minimumEdge) return `${width}x${height}`;
     const aspectRatio = dimensions.width / dimensions.height;
     while (width * height > 1024 * 1024) {
         const widthError = width > 32 ? Math.abs((width - 32) / height - aspectRatio) : Infinity;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ActualImageParameters, ApiCostLedger, ArchiveImage } from '../db/types';
+import { withLocalImageRun } from '../db/actualImageParameters';
 import { downloadGeneratedImage } from '../download/download';
 import {
     generateSessionStore,
@@ -25,7 +26,8 @@ import {
     type CompletionNotificationPort,
 } from '../app/CompletionNotificationPort';
 import { dataURLtoFile } from '../utils/file';
-import { getProviderLabel, LOCAL_PROVIDER, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { getProviderLabel, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { withFluxImageBoxes } from './localImageOptions';
 
 export type { GenerateResultSlot };
 
@@ -119,15 +121,16 @@ function buildGeneratedArchiveImage({
     costLedger,
 }: BuildGeneratedArchiveImageInput): ArchiveImage {
     const archiveFields = getActiveGenerateArchiveFields(draft);
+    const localRun = actualParameters?.localRun;
 
     return {
         id,
         url,
-        prompt: draft.prompt,
+        prompt: localRun?.originalPrompt ?? draft.prompt,
         model: draft.model,
         timestamp,
-        width: archiveFields.width,
-        height: archiveFields.height,
+        width: localRun?.actual.width ?? archiveFields.width,
+        height: localRun?.actual.height ?? archiveFields.height,
         quality: archiveFields.quality,
         aspectRatio: archiveFields.aspectRatio,
         background: archiveFields.background,
@@ -340,7 +343,12 @@ export function useGenerateController({
     }, [session]);
 
     const updateDraft = useCallback((patch: Partial<GenerateDraft>) => {
-        setDraft((currentDraft) => ({ ...currentDraft, ...patch }));
+        const changesRequest = !('localReplay' in patch) && Object.keys(patch).some((key) => key !== 'isSaved');
+        setDraft((currentDraft) => ({
+            ...currentDraft,
+            ...(changesRequest && currentDraft.localReplay ? { localReplay: undefined } : {}),
+            ...patch,
+        }));
     }, [setDraft]);
 
     useEffect(() => {
@@ -401,9 +409,11 @@ export function useGenerateController({
         let completionNotification: CompletionNotificationPayload | null = null;
 
         try {
-            const imageModel = getActiveGenerateModel(draft);
-            const usedReferenceImages = buildImageModelGenerateReferenceRunPlan(draft.model, referenceImages).providerReferenceImages.slice();
-            const runDraft = cloneGenerateDraft(draft);
+            const runDraft = structuredClone(draft);
+            const imageModel = getActiveGenerateModel(runDraft);
+            const referencePlan = buildImageModelGenerateReferenceRunPlan(runDraft.model, referenceImages);
+            if (referencePlan.referenceLimitError) throw new Error(referencePlan.referenceLimitError);
+            const usedReferenceImages = referencePlan.providerReferenceImages.slice();
             const runLineageSource = session.loadLineageSource();
             const onPartialImage = shouldStreamGeneratePartials(draft)
                 ? (imageUrl: string) => {
@@ -414,12 +424,17 @@ export function useGenerateController({
             const results = await workflow.generate({
                 credential: imageCredential,
                 ...imageModel,
-                prompt: draft.prompt,
-                style: draft.style,
-                lighting: draft.lighting,
-                palette: draft.palette,
+                prompt: runDraft.prompt,
+                style: runDraft.style,
+                lighting: runDraft.lighting,
+                palette: runDraft.palette,
                 referenceImages: usedReferenceImages,
                 onPartialImage,
+                ...(isNewLocalImageModelSlug(runDraft.model) ? {
+                    localOptions: withFluxImageBoxes(runDraft.localOptions, runDraft.localFluxBoxes),
+                    localReplay: runDraft.localReplay,
+                    localReasoning,
+                } : {}),
             });
             const batchResults = buildGenerateResultSlots(results);
             const successfulResult = getFirstSuccessfulResultSlot(batchResults);
@@ -479,13 +494,18 @@ export function useGenerateController({
             runningRef.current = false;
             setLoading(false);
         }
-    }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, referenceImages, session, updateDraft, workflow]);
+    }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, localReasoning, referenceImages, session, updateDraft, workflow]);
 
     const translateGoal = useCallback(async (goal: string) => {
         setError(null);
         setTranslatingGoal(true);
         try {
-            const translation = await translateAutopilotGoal({ goal, reasoningModel, localReasoning, getProviderCredential });
+            const translation = await translateAutopilotGoal({
+                goal,
+                reasoningModel: isNewLocalImageModelSlug(draft.model) ? LOCAL_REASONING_MODEL : reasoningModel,
+                localReasoning,
+                getProviderCredential,
+            });
             updateDraft({ prompt: translation.prompt, isSaved: false });
             setGoalTranslationCostContext(translation.costLedger ? {
                 goal,
@@ -498,7 +518,7 @@ export function useGenerateController({
         } finally {
             setTranslatingGoal(false);
         }
-    }, [getProviderCredential, localReasoning, reasoningModel, updateDraft]);
+    }, [draft.model, getProviderCredential, localReasoning, reasoningModel, updateDraft]);
 
     const runAutopilot = useCallback(async (input: {
         goal: string;
@@ -724,7 +744,7 @@ export function buildGenerateResultSlots(results: GenerateBatchResult[]): Genera
             status: 'success',
             imageUrl: result.imageUrl,
             isSaved: false,
-            actualParameters: result.actualParameters,
+            actualParameters: withLocalImageRun(result.actualParameters, result.localRun),
             costLedger: result.costLedger,
         }
         : result);
@@ -771,16 +791,6 @@ function buildAutopilotResultSlot(iteration: AutopilotIteration): Extract<Genera
         archiveImageId: iteration.archiveImageId,
         ...(iteration.actualParameters ? { actualParameters: iteration.actualParameters } : {}),
         ...(iteration.costLedger ? { costLedger: iteration.costLedger } : {}),
-    };
-}
-
-function cloneGenerateDraft(draft: GenerateDraft): GenerateDraft {
-    return {
-        ...draft,
-        gptImage: { ...draft.gptImage },
-        nanoBananaPro: { ...draft.nanoBananaPro },
-        qwenImage2_1: { ...draft.qwenImage2_1 },
-        flux2Klein4b: { ...draft.flux2Klein4b },
     };
 }
 

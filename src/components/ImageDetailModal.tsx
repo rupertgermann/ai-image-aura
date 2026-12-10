@@ -10,9 +10,10 @@ import { buildLineageCostLedger } from '../lineage/lineageCostLedger';
 import { loadLineageTimeline, type LineageTimelineData } from '../lineage/loadLineageTimeline';
 import { isEditorReplayable, isGenerateReplayable } from '../lineage/replayLineageStep';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, assertNever, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
+import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, assertNever, isNewLocalImageModelSlug, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
 import ActualParametersPanel from './ActualParametersPanel';
 import CostSummaryPanel from './CostSummaryPanel';
+import { LocalImageRunCaption } from '../generate-session/LocalImageRunControls';
 import {
     buildActualParameterDetails,
     getRequestedArchiveParameters,
@@ -56,6 +57,9 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
         requestedParameters: getRequestedArchiveParameters(image),
     });
     const detailCostLedger = resolveImageDetailCostLedger(image.costLedger, timeline?.entries ?? []);
+    const captionRun = image.actualParameters?.localEdit?.effectiveCaption
+        ? image.actualParameters.localEdit
+        : image.actualParameters?.localRun;
 
     const copyPrompt = async () => {
         try {
@@ -200,6 +204,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
                         </div>
 
                         <ActualParametersPanel details={actualParameterDetails} />
+                        <LocalImageRunCaption run={captionRun} />
                         <CostSummaryPanel ledger={detailCostLedger} />
 
                         {image.references && image.references.length > 0 && (
@@ -284,7 +289,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
                                                             onReplayGenerate(entry.id);
                                                         }}>Load in Generate</button>
                                                     )}
-                                                    {isEditorReplayable(entry) && (
+                                                    {isEditorReplayable(entry) && entry.imageModelLabel !== getImageModelLabel(QWEN_IMAGE_LAYERED_IMAGE_MODEL) && (
                                                         <button className="btn-ghost lineage-action-btn" type="button" onClick={(event) => {
                                                             event.stopPropagation();
                                                             onReplayEditor(entry.id);
@@ -329,6 +334,12 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
 
 export function getImageDetailRequestedParameters(storedModel: StoredImageModelSlug, image: ArchiveImage) {
     const model = sanitizeImageModel(storedModel);
+    if (isNewLocalImageModelSlug(model)) {
+        return [
+            { label: 'ASPECT', value: image.aspectRatio, badge: false, Icon: Layout },
+            { label: 'RESOLUTION', value: image.quality, badge: true, Icon: Layers },
+        ];
+    }
     switch (model) {
         case OPENAI_SUNBURST_IMAGE_MODEL:
         case OPENAI_IMAGE_MODEL:

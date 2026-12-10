@@ -1,5 +1,6 @@
 import { SQLocal } from 'sqlocal';
 import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
+import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
 import { OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
 import { createDurableLayerStackMetadata } from './ArchiveAssets';
@@ -205,20 +206,7 @@ const parseActualParameters = (value?: string | null): ArchiveImage['actualParam
     }
 
     try {
-        const parsed = JSON.parse(value) as unknown;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return undefined;
-        }
-
-        const record = parsed as Record<string, unknown>;
-        const actualParameters: ArchiveImage['actualParameters'] = {
-            ...(typeof record.revisedPrompt === 'string' ? { revisedPrompt: record.revisedPrompt } : {}),
-            ...(typeof record.size === 'string' ? { size: record.size } : {}),
-            ...(typeof record.quality === 'string' ? { quality: record.quality } : {}),
-            ...(typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs) ? { elapsedMs: record.elapsedMs } : {}),
-        };
-
-        return Object.keys(actualParameters).length > 0 ? actualParameters : undefined;
+        return parseActualImageParameters(JSON.parse(value));
     } catch {
         return undefined;
     }

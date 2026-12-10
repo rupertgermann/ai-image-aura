@@ -87,7 +87,7 @@ for (const restore of ['reload', 'undo', 'redo'] as const) {
             await page.getByRole('button', { name: 'Mask', exact: true }).click();
             const canvas = page.locator('.transform-mask-canvas');
             await expect(canvas).toBeVisible();
-            await canvas.click({ position: { x: 24, y: 24 } });
+            await canvas.click();
             maskDataUrl = await canvas.evaluate((element) => {
                 if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected mask canvas');
                 return element.toDataURL();

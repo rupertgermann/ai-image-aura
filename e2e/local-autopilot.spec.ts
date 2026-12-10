@@ -111,7 +111,7 @@ async function mockLocalEndpoints({ context, baseURL, failure }: {
     ];
     const headers = {
         'access-control-allow-origin': appOrigin,
-        'access-control-allow-methods': 'POST',
+        'access-control-allow-methods': 'GET, POST',
         'access-control-allow-headers': 'content-type, authorization',
     };
 
@@ -119,6 +119,12 @@ async function mockLocalEndpoints({ context, baseURL, failure }: {
         const request = route.request();
         const url = request.url();
         if (new URL(url).origin === appOrigin) return route.continue();
+        if (request.method() === 'GET' && url === `${imageOrigin}/v1/models`) {
+            return route.fulfill({ headers, json: { data: [{ id: 'flux-2-klein-4b' }] } });
+        }
+        if (request.method() === 'GET' && url === `${imageOrigin}/aura/v1/capabilities`) {
+            return route.fulfill({ headers, json: { models: [] } });
+        }
         if (url !== imageEndpoint && url !== reasoningEndpoint) {
             const isOptionalFont = request.resourceType() === 'stylesheet' && request.method() === 'GET'
                 && new URL(url).origin === 'https://fonts.googleapis.com';
