@@ -70,15 +70,15 @@ Open the app in your browser and configure the provider for your chosen [model](
 ### Local image server (Qwen Image 2.1 + FLUX.2 klein 4B)
 
 ```bash
-scripts/qwen-sd-server.sh setup   # once: builds sd-server + llama-swap, downloads weights
-scripts/qwen-sd-server.sh serve   # serves both models on http://127.0.0.1:1234
+scripts/local-image-server.sh setup   # once: builds sd-server + llama-swap, downloads weights
+scripts/local-image-server.sh serve   # serves both models on http://127.0.0.1:1234
 ```
 
 Enter `http://127.0.0.1:1234` in **Settings → Local server (stable-diffusion.cpp)**, save it, and use **Test connection**. Change the port with `SD_PORT` if LM Studio already uses 1234. See [Qwen Image 2.1 local server](#qwen-image-21-local-server) for single-model and manual setup.
 
 ### Qwen Image 2.1 local server
 
-Quick path: `scripts/qwen-sd-server.sh setup`, then `start`, then `test` in a second terminal. The manual steps are below.
+Quick path: `scripts/local-image-server.sh setup`, then `start`, then `test` in a second terminal. The manual steps are below.
 
 Build [stable-diffusion.cpp's `sd-server`](https://github.com/leejet/stable-diffusion.cpp/tree/master/examples/server), then download these weights:
 
@@ -106,11 +106,11 @@ If `sd-server` runs behind [llama-swap](https://github.com/mostlygeek/llama-swap
 
 In the Editor, choose **Qwen Image 2.1** or **FLUX.2 klein 4B**, open **Mask**, and paint the area you want to edit.
 
-Use the `sd-server` revision pinned by `scripts/qwen-sd-server.sh` (`88411ef`), with the Qwen Image 2.1 Turbo or FLUX.2 klein 4B model setup from that script. The server must report `init_image` and `mask_image` in `/sdcpp/v1/capabilities` and accept a multipart `mask` at `/v1/images/edits`. For both models on one URL, use the script's `serve` command with llama-swap v256. It routes model IDs `qwen-image-2.1` and `flux-2-klein-4b` and forwards the capabilities check through `/upstream/<model>/sdcpp/v1/capabilities`.
+Use the `sd-server` revision pinned by `scripts/local-image-server.sh` (`88411ef`), with the Qwen Image 2.1 Turbo or FLUX.2 klein 4B model setup from that script. The server must report `init_image` and `mask_image` in `/sdcpp/v1/capabilities` and accept a multipart `mask` at `/v1/images/edits`. For both models on one URL, use the script's `serve` command with llama-swap v256. It routes model IDs `qwen-image-2.1` and `flux-2-klein-4b` and forwards the capabilities check through `/upstream/<model>/sdcpp/v1/capabilities`.
 
 ### Local Autopilot
 
-1. Save your loopback image server URL in **Settings → Local server (stable-diffusion.cpp)**. For FLUX.2 klein 4B, run `scripts/qwen-sd-server.sh setup klein`, then `SD_PORT=1257 scripts/qwen-sd-server.sh start klein`. Use `http://127.0.0.1:1257` in Settings.
+1. Save your loopback image server URL in **Settings → Local server (stable-diffusion.cpp)**. For FLUX.2 klein 4B, run `scripts/local-image-server.sh setup klein`, then `SD_PORT=1257 scripts/local-image-server.sh start klein`. Use `http://127.0.0.1:1257` in Settings.
 2. Start Ollama at `http://127.0.0.1:11434` or LM Studio at `http://127.0.0.1:1234`, using different ports for the two servers. Use a downloaded vision model and a loopback reasoning server that accepts requests without an API token. For Ollama, set `OLLAMA_NO_CLOUD=1` and add the AURA origin to `OLLAMA_ORIGINS` if needed. For LM Studio, enable CORS and use a locally loaded model. [Ollama setup](https://docs.ollama.com/faq) · [LM Studio server settings](https://lmstudio.ai/docs/developer/core/server/settings)
 3. In **Settings → Local reasoning (Ollama or LM Studio)**, enter the server URL and select **Test connection**. AURA filters the list to vision models when the server reports model capabilities. Select a model or enter its exact ID manually, then save.
 4. In **Generate → Autopilot**, select a local image model and **Local vision model**. Enter your prompt and run Autopilot. Use **Create starting prompt** if you want the local model to draft the first prompt.
