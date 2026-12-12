@@ -99,9 +99,11 @@ describe('ArchiveTransfer', () => {
             serializeReferences: async () => [],
             saveImage: (request) => saveArchiveImage(request, {
                 archive: {
-                    get: async (id) => sourceArchive.images.get(id) ?? null,
-                    save: sourceArchive.save.bind(sourceArchive),
-                    remove: async (id) => { sourceArchive.images.delete(id); },
+                    withImageWrite: (id, write) => write({
+                        get: () => sourceArchive.get(id),
+                        save: sourceArchive.save.bind(sourceArchive),
+                        remove: async () => { sourceArchive.images.delete(id); },
+                    }),
                 },
                 lineage: sourceLineage,
             }),

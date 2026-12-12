@@ -144,11 +144,11 @@ for (const operation of ['transform', 'save']) {
             await expect.poll(() => requests).toBe(1);
         } else {
             await page.evaluate(async () => {
-                const modulePath = '/src/archive/ArchiveStore.ts';
-                const { archiveStore } = await import(modulePath);
-                const save = archiveStore.save.bind(archiveStore);
+                const modulePath = '/src/db/AuraPersistence.ts';
+                const { archiveMetadataPort }: typeof import('../src/db/AuraPersistence') = await import(modulePath);
+                const save = archiveMetadataPort.save.bind(archiveMetadataPort);
                 const pending = new Promise<void>((resolve) => document.addEventListener('finish-save', () => resolve(), { once: true }));
-                archiveStore.save = async (...args: Parameters<typeof save>) => {
+                archiveMetadataPort.save = async (...args) => {
                     await pending;
                     return save(...args);
                 };

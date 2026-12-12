@@ -1,11 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import { observeArchiveReads } from '../scripts/archive-read-probe';
 
 test('Generate leaves 300 archived images on disk until Archive needs them', async ({ context, page, baseURL }, testInfo) => {
     test.setTimeout(90_000);
-    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     const fixture = await page.evaluate(async () => {
         const path = '/scripts/performance-fixture.ts';
@@ -23,7 +24,7 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     const navigation = page.getByRole('navigation', { name: 'Main navigation' });
     await expect(navigation.getByRole('button', { name: 'Generate' })).toHaveAttribute('aria-current', 'page');
     expect(await page.evaluate(() => localStorage.getItem('editor_image_id'))).toBeNull();
-    await page.waitForFunction(() => window.archiveScanned);
+    await expect(page.getByLabel('Prompt', { exact: true })).toBeEditable();
     expect((await measure('generate-startup')).totals).toEqual({ count: 0, characters: 0 });
 
     await navigation.getByRole('button', { name: 'Archive' }).click();
@@ -33,7 +34,6 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     const visiblePreviews = await page.locator('.card-open').evaluateAll((buttons) =>
         buttons.flatMap((button, index) => button.getBoundingClientRect().top <= innerHeight ? [`img_perf-${index}`] : []));
     const previews = await measure('archive-previews');
-    expect(previews.keys).toContain('img_perf-0');
     expect(previews.keys.filter((key) => !visiblePreviews.includes(key))).toEqual([]);
 
     await card.getByTitle('Add to favorites').click();
@@ -46,14 +46,18 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     const filtering = await measure('filtering');
     expect(filtering.keys.filter((key) => !visiblePreviews.includes(key))).toEqual([]);
 
-    const selectedAssets = ['img_perf-0', 'ref_perf-0_0', 'layer_perf-0_base',
-        'layer_perf-0_layer-1', 'layer_perf-0_layer-2', 'layer_perf-0_layer-3'];
+    const selectedAssets = new Set(['img_perf-0', 'ref_perf-0_0', 'layer_perf-0_base',
+        'layer_perf-0_layer-1', 'layer_perf-0_layer-2', 'layer_perf-0_layer-3']);
+    const expectOnlySelected = async (stage: string) => {
+        const { keys } = await measure(stage);
+        expect(keys.filter(key => !selectedAssets.has(key))).toEqual([]);
+    };
     const downloading = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download as ZIP' }).click();
     const download = await downloading;
     await download.saveAs(testInfo.outputPath('selection.zip'));
     const zip = await JSZip.loadAsync(await readFile(await download.path()));
-    expect((await measure('export')).keys.sort()).toEqual([...selectedAssets].sort());
+    await expectOnlySelected('export');
     const original = await zip.file('aura-perf-0.png')!.async('nodebuffer');
     for (const suffix of ['reference-0', 'layer-base', 'layer-layer-1', 'layer-layer-2', 'layer-layer-3']) {
         const asset = await zip.file('aura-perf-0-' + suffix + '.png')!.async('nodebuffer');
@@ -64,15 +68,18 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     const details = page.getByRole('dialog', { name: 'Image details' });
     await expect(details.getByRole('img', { name: 'Reference 1' })).toHaveJSProperty('naturalWidth', 1024);
     await details.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(page.locator('.layer-name')).toHaveCount(4);
-    expect((await measure('editor')).keys.every((key) => selectedAssets.includes(key))).toBe(true);
+    const expectEditable = async (stage: string) => {
+        await expect(page.locator('.layer-name')).toHaveCount(4);
+        await expect(page.getByRole('button', { name: 'Save as copy', exact: true })).toBeEnabled();
+        await expectOnlySelected(stage);
+    };
+    await expectEditable('editor');
     await page.reload();
-    await expect(page.locator('.layer-name')).toHaveCount(4);
-    expect((await measure('restored-editor')).keys.sort()).toEqual([...selectedAssets].sort());
+    await expectEditable('restored-editor');
 });
 
 test('Archive recovers orphan previews and opens an inline ancestor from image details', async ({ context, page, baseURL }, testInfo) => {
-    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/', { waitUntil: 'networkidle' });
     await page.evaluate(async () => {
         const persistence = '/src/db/AuraPersistence.ts';

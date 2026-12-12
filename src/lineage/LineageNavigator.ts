@@ -25,7 +25,7 @@ export interface LineageNavigator {
 }
 
 export interface LineageNavigatorDeps {
-    lineageStore: Pick<LineageStore, 'getById'> & Partial<Pick<LineageStore, 'getByArchiveImageId'>>;
+    lineageStore: Pick<LineageStore, 'getById'>;
     sessionStore: Pick<GenerateSessionStore, 'transfer'>;
     findImage: (archiveImageId: string) => Promise<ArchiveImage | null> | ArchiveImage | null;
 }
@@ -41,7 +41,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
             }
 
             const image = await findImage(step.archiveImageId);
-            const references = await replayReferences(step, image, lineageStore);
+            const references = replayReferences(step, image);
             if (!references) {
                 return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable. Your Generate session is unchanged.' };
             }
@@ -87,11 +87,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
     };
 }
 
-async function replayReferences(
-    step: LineageStep,
-    image: ArchiveImage | null,
-    store: LineageNavigatorDeps['lineageStore'],
-): Promise<string[] | null> {
+function replayReferences(step: LineageStep, image: ArchiveImage | null): string[] | null {
     const { referenceImages, localRunInputs } = step.metadata;
     const count = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
         ? referenceImages.count
@@ -107,12 +103,8 @@ async function replayReferences(
     } else if (step.stepType === 'generation' && image && count === undefined) {
         return [];
     } else {
-        // Legacy reference IDs point into the mutable archive. Only trust an unedited original.
-        if (step.stepType !== 'reference-generation' || step.parentStepId || step.metadata.sourceArchiveImageId
-            || !image?.references?.length || image.references.length !== count || image.timestamp !== step.timestamp) return null;
-        const history = await store.getByArchiveImageId?.(step.archiveImageId);
-        if (history?.length !== 1 || history[0].id !== step.id) return null;
-        references = image.references;
+        // Legacy positional IDs can point to replacement images even when history shows a single step.
+        return null;
     }
 
     if (!Array.isArray(references) || !references.every(reference => typeof reference === 'string')) return null;

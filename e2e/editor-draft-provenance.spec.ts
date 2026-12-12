@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import { OPENAI_IMAGE_MODEL } from '../src/utils/openaiModels';
 
 const imageId = 'editor-draft-provenance';
@@ -31,9 +32,7 @@ async function applyEdit(page: Page, prompt: string, layerCount: number) {
 }
 
 test.beforeEach(async ({ context, page, baseURL }) => {
-    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL
-        ? route.continue()
-        : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     const results = await page.evaluate(async ({ id, prompt, model }) => {
         const canvas = document.createElement('canvas');
@@ -223,6 +222,51 @@ test('copies retain one charge per transform across draft reload and repeated sa
     expect(resaved.steps).toHaveLength(2);
     expect(resaved.steps[1].stepType).toBe('overwrite');
     expect(resaved.steps[1].metadata.costLedger).toBeUndefined();
+});
+
+test('a newer draft in another tab retains its filter without charging a saved transform twice', async ({ context, page }, testInfo) => {
+    await applyEdit(page, firstPrompt, 2);
+    const second = await context.newPage();
+    await second.goto('/');
+    await expect(second.locator('.layer-name')).toHaveCount(2);
+    const brightness = second.getByRole('slider', { name: 'Brightness', exact: true });
+    await brightness.fill('115');
+    await expect.poll(() => second.evaluate(async (id) => {
+        const path = '/src/editor/editorDraftStorage.ts';
+        const { loadEditorDraft } = await import(path);
+        return (await loadEditorDraft(id))?.adjustments.brightness;
+    }, imageId)).toBe(115);
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByText('Changes saved', { exact: true })).toBeVisible();
+
+    await second.reload();
+    await second.getByRole('button', { name: `Open image: ${imagePrompt}`, exact: true }).click();
+    await second.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(brightness).toHaveValue('115');
+    await second.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(second.getByText('Changes saved', { exact: true })).toBeVisible();
+    const saved = await readSavedImage(second);
+    await writeFile(testInfo.outputPath('shared-draft.json'), JSON.stringify(saved, null, 2));
+    expect(saved.image.costLedger.items).toMatchObject([{ id: 'source' }, { amountUsd: 0.0007 }]);
+    expect(saved.steps).toMatchObject([{ stepType: 'ai-edit' }, { stepType: 'overwrite' }]);
+    expect(saved.steps[1].metadata.costLedger).toBeUndefined();
+});
+
+test('invalid saved transform metadata reports a draft error before the next save', async ({ page }, testInfo) => {
+    await applyEdit(page, firstPrompt, 2);
+    await page.evaluate(async (id) => {
+        const path = '/src/editor/editorDraftStorage.ts';
+        const { loadEditorDraft, saveEditorDraft } = await import(path);
+        const draft = await loadEditorDraft(id);
+        draft.pendingAiTransforms[0].aiEditPrompt = 42;
+        await saveEditorDraft(id, draft);
+    }, imageId);
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('Could not restore your draft');
+    await page.screenshot({ path: testInfo.outputPath('draft-warning.png') });
+    await page.getByRole('slider', { name: 'Brightness', exact: true }).fill('115');
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByText('Changes saved', { exact: true })).toBeVisible();
 });
 
 async function failDraftDeletionOnce(page: Page) {

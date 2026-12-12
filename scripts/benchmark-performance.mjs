@@ -108,8 +108,8 @@ try {
         const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(image)));
         return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     });
-    await page.goto(origin);
-    await page.waitForFunction(() => window.archiveScanned);
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    await page.getByLabel('Prompt', { exact: true }).waitFor({ state: 'visible' });
     await nextPaint();
     const generateStartup = await page.evaluate(() => ({
         reads: window.archiveReads.length,

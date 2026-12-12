@@ -328,7 +328,7 @@ export function useGenerateController({
     const autopilotCancelRequested = useRef(false);
     const runIdRef = useRef(0);
     const restorationRef = useRef<GenerateSessionRestoration | null>(null);
-    const [restoring, setRestoring] = useState(true);
+    const [restoreStatus, setRestoreStatus] = useState<'pending' | 'ready' | 'failed'>('pending');
 
     const latestIteration = autopilotPreview?.iterations.at(-1);
     const batch = displayedBatch?.snapshot ?? null;
@@ -346,6 +346,7 @@ export function useGenerateController({
 
     const adoptBatch = useCallback(async (next: DisplayedBatch, persistedDraft = next.snapshot.draft) => {
         if (restorationRef.current?.session === session) restorationRef.current.batch = null;
+        setRestoreStatus(status => status === 'failed' ? 'ready' : status);
         setDisplayedBatch(next);
         setAutopilotPreview(null);
         await session.saveCurrentBatch({ ...next.snapshot, draft: persistedDraft });
@@ -365,21 +366,23 @@ export function useGenerateController({
         if (restorationRef.current?.session !== session) {
             restorationRef.current = {
                 session,
-                batch: session.loadCurrentBatch(),
+                batch: session.loadCurrentBatch().catch(() => session.loadCurrentBatch()),
                 references: session.consumeTransferredReferences(),
             };
         }
         const restoration = restorationRef.current;
         let active = true;
 
+        let batchReadFailed = false;
         const batchReady = restoration.batch?.then((batch) => {
             if (active && restoration.batch && batch) {
                 setDisplayedBatch({ snapshot: batch, autopilotSummary: null });
                 return batch;
             }
         }, () => {
+            batchReadFailed = true;
             if (active && restoration.batch && !runningRef.current && !savingRef.current) {
-                setError('Could not restore the saved generation results.');
+                setError('Could not restore the saved generation results. Reload to try again.');
             }
         });
 
@@ -404,7 +407,7 @@ export function useGenerateController({
 
         // An Archive transfer must not clear a batch we have not finished checking.
         void Promise.all([batchReady, referencesReady]).then(() => {
-            if (active) setRestoring(false);
+            if (active) setRestoreStatus(batchReadFailed && restoration.batch ? 'failed' : 'ready');
         });
 
         return () => { active = false; };
@@ -751,7 +754,7 @@ export function useGenerateController({
     }, [session]);
 
     return {
-        restoring,
+        restoreStatus,
         currentResult,
         currentPartialResult,
         currentBatchResults,

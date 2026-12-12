@@ -646,6 +646,7 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     expect(await Promise.all(image.references.map(({ fileName }) => readZipFile(zip, fileName).async('base64')))).toEqual([portrait, fourColors]);
     await page.getByRole('button', { name: /^Open image:/ }).click();
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     const generate = page.getByRole('button', { name: 'Generate image', exact: true });
     await generate.click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();

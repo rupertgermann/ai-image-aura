@@ -1,6 +1,11 @@
 import { createStore, del, get, promisifyRequest, set, update, type UseStore } from 'idb-keyval';
 import { isRecord, parseAdjustments, parseStoredLayerStack, requireString } from '../archive/ArchiveLayerMetadata';
-import { DEFAULT_ADJUSTMENTS, type EditorDraft } from './layers';
+import { sanitizeApiCostLedger } from '../costs/apiCost';
+import { readEditorLineageAiTransformTarget, readEditorLineageTransformMask } from '../lineage/editorLineageMetadata';
+import { parseDraftLocalRunInputs } from '../lineage/localRunInputs';
+import { parseLocalImageRun } from '../local-images/LocalImageRun';
+import { isStoredImageModelSlug } from '../utils/openaiModels';
+import { DEFAULT_ADJUSTMENTS, type DraftAiTransform, type EditorDraft } from './layers';
 import { validateSvgLayerSource } from './svgLayerSource';
 
 type StoredDraft = EditorDraft & { draftRevision?: string };
@@ -28,7 +33,7 @@ export async function loadEditorDraft(imageId: string): Promise<StoredDraft | nu
     return draft;
 }
 
-function restoreDraft(value: unknown): EditorDraft {
+function restoreDraft(value: unknown): StoredDraft {
     if (!isRecord(value)) throw new Error('Invalid editor draft');
 
     const layerStack = parseStoredLayerStack(value.layerStack);
@@ -41,18 +46,37 @@ function restoreDraft(value: unknown): EditorDraft {
     const primarySelectedLayerId = value.primarySelectedLayerId === null
         ? null : requireString(value.primarySelectedLayerId, 'draft primary selection');
     // Older drafts kept only the most recent transform.
-    const { aiTransformProvenance, ...draft } = value;
-    if (isRecord(aiTransformProvenance) && typeof aiTransformProvenance.aiResultLayerId === 'string') {
-        draft.pendingAiTransforms = [{ ...aiTransformProvenance, resultLayerIds: [aiTransformProvenance.aiResultLayerId] }];
+    const legacy = value.aiTransformProvenance;
+    const transforms = isRecord(legacy) && typeof legacy.aiResultLayerId === 'string'
+        ? [{ ...legacy, resultLayerIds: [legacy.aiResultLayerId] }] : value.pendingAiTransforms;
+    if (transforms !== undefined && !Array.isArray(transforms)) throw new Error('Invalid draft transforms');
+    return {
+        layerStack, adjustments, references, selectedLayerIds, primarySelectedLayerId,
+        pendingAiTransforms: transforms?.map(restoreTransform),
+        draftRevision: typeof value.draftRevision === 'string' ? value.draftRevision : undefined,
+    };
+}
+
+function restoreTransform(edit: unknown): DraftAiTransform {
+    if (!isRecord(edit) || !isStoredImageModelSlug(edit.aiEditModel)) throw new Error('Invalid draft transform');
+    const target = readEditorLineageAiTransformTarget(edit);
+    const costLedger = sanitizeApiCostLedger(edit.costLedger);
+    const transformMask = readEditorLineageTransformMask({ transformMaskAsset: edit.transformMask });
+    const localRun = parseLocalImageRun(edit.localRun) ?? undefined;
+    const localRunInputs = parseDraftLocalRunInputs(edit.localRunInputs);
+    if (!target.mode || (edit.costLedger != null && !costLedger) || (edit.transformMask != null && !transformMask)
+        || (edit.localRun != null && !localRun) || (edit.localRunInputs != null && !localRunInputs)) {
+        throw new Error('Invalid draft transform');
     }
-    if (draft.pendingAiTransforms !== undefined) {
-        if (!Array.isArray(draft.pendingAiTransforms)) throw new Error('Invalid draft transforms');
-        for (const edit of draft.pendingAiTransforms) {
-            if (!isRecord(edit)) throw new Error('Invalid draft transform');
-            readDraftStringList(edit.resultLayerIds, 'draft result layers');
-        }
-    }
-    return { ...draft, layerStack, adjustments, references, selectedLayerIds, primarySelectedLayerId };
+    return {
+        aiEditPrompt: requireString(edit.aiEditPrompt, 'draft transform prompt'),
+        aiEditModel: edit.aiEditModel,
+        resultLayerIds: readDraftStringList(edit.resultLayerIds, 'draft result layers'),
+        targetMode: target.mode,
+        targetLayerCount: target.layerCount,
+        targetIncludesBaseLayer: target.includesBaseLayer,
+        costLedger, transformMask, localRun, localRunInputs,
+    };
 }
 
 function readDraftStringList(value: unknown, label: string) {

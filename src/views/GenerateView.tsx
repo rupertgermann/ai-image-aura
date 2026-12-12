@@ -52,7 +52,7 @@ import {
 
 interface GenerateViewProps {
     isActive?: boolean;
-    onStatusChange: (status: { busy: boolean; unsaved: boolean }) => void;
+    onStatusChange: (status: { busy: boolean; unsaved: boolean | null }) => void;
     onReplaceResults: (perform: () => void, clear: boolean) => void;
     onOpenSettings: () => void;
     getProviderCredential: (provider: Provider) => string | null;
@@ -185,7 +185,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         if (!referencesEdited.current) replaceWithDataUrls(dataUrls);
     }, [replaceWithDataUrls]);
     const {
-        restoring,
+        restoreStatus,
         currentResult,
         currentPartialResult,
         currentBatchResults,
@@ -336,10 +336,11 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const activeModelControls: Record<string, string | number> = { ...getActiveGenerateModel(draft).controls };
     const successfulBatchResults = currentBatchResults.filter((result) => result.status === 'success');
     const hasUnsavedSuccessfulBatchResults = successfulBatchResults.some((result) => !result.isSaved);
-    const busy = loading || saving || translatingGoal || restoring;
+    const busy = loading || saving || translatingGoal || restoreStatus === 'pending';
+    const unsaved = restoreStatus === 'failed' ? null : hasUnsavedSuccessfulBatchResults;
     useLayoutEffect(() => {
-        onStatusChange({ busy, unsaved: hasUnsavedSuccessfulBatchResults });
-    }, [busy, hasUnsavedSuccessfulBatchResults, onStatusChange]);
+        onStatusChange({ busy, unsaved });
+    }, [busy, unsaved, onStatusChange]);
 
     const requestAction = (action: 'generate' | 'autopilot' | 'clear') => onReplaceResults(() => {
         if (action === 'autopilot') {

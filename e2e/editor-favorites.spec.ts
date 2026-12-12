@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import { observeArchiveReads } from '../scripts/archive-read-probe';
 
 const fixture = await readFile(new URL('./fixtures/four-colors.png', import.meta.url));
 
 for (const favorite of [true, false]) {
     test(`Editor overwrite keeps a favorite ${favorite ? 'added' : 'removed'} in Archive while the draft is open`, async ({ page, context, baseURL }, testInfo) => {
-        await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+        await blockExternalRequests(context, baseURL);
         await page.goto('/');
         await page.evaluate(async ({ url, initialFavorite }) => {
             const path = '/src/archive/ArchiveStore.ts';

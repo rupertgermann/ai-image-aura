@@ -1,12 +1,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import JSZip from 'jszip';
 import { parseArchiveManifest } from '../src/archive/ArchiveManifest';
 
 const landscape = { width: 1536, height: 1024 };
 
 test.beforeEach(async ({ context, page, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
 });
 

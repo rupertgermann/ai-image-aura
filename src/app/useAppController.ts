@@ -60,7 +60,7 @@ export function useAppController() {
         loadOnMount: !archiveManifestUrl,
     });
     const [generateTransferKey, setGenerateTransferKey] = useState(0);
-    const [generateStatus, setGenerateStatus] = useState({ busy: true, unsaved: false });
+    const [generateStatus, setGenerateStatus] = useState<{ busy: boolean; unsaved: boolean | null }>({ busy: true, unsaved: null });
     const [pendingAction, setPendingAction] = useState<{ perform: () => void | Promise<void>; clear: boolean } | null>(null);
     const [transferring, setTransferring] = useState(false);
     const [editorBusy, setEditorBusy] = useState(false);
@@ -242,12 +242,16 @@ export function useAppController() {
     }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, refresh, setEditorLineageSource, setSavedEditorImageId]);
 
     const replaceResults = useCallback((perform: () => void | Promise<void>, clear = false) => {
+        if (generateStatus.unsaved === null) {
+            addToast('Could not check your saved results. Reload before replacing them.', 'error');
+            return;
+        }
         if (generateStatus.unsaved) {
             setPendingAction({ perform, clear });
             return;
         }
         return perform();
-    }, [generateStatus.unsaved]);
+    }, [addToast, generateStatus.unsaved]);
 
     const lineageNavigator = useMemo(() => createLineageNavigator({
         lineageStore,

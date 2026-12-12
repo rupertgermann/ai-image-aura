@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import JSZip from 'jszip';
 import type { LineageManifest } from '../src/archive/ArchiveManifest';
 
@@ -8,7 +9,7 @@ const squares = `data:image/png;base64,${fixture.toString('base64')}`;
 const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 test.beforeEach(async ({ context, page, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     await page.evaluate(() => localStorage.setItem('aura_openapi_key', JSON.stringify('synthetic-key')));
 });
@@ -103,7 +104,7 @@ test('an exported Autopilot run replays each iteration from current and legacy Z
         }
         const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
         try {
-            await restored.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+            await blockExternalRequests(restored, baseURL);
             await restored.goto('/');
             const summary = await restored.evaluate(async (data) => {
                 const transfer = '/src/archive/ArchiveTransfer.ts';
