@@ -4,7 +4,7 @@ import { GOOGLE_PROVIDER, OPENAI_PROVIDER, type ImageModelConfig, type NanoBanan
 import { createLocalImageProvider } from './LocalImageProvider';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
-import type { DecomposeImageInput, DecomposeImageResult } from '../local-images/LocalNativeJobs';
+import type { DecomposeImageInput, DecomposeImageResult, NativeJobControl } from '../local-images/LocalNativeJobs';
 
 export interface ImageProviderRequest {
     credential: string;
@@ -26,6 +26,7 @@ export interface ImageProviderRequest {
         options?: LocalImageOptions;
         replay?: LocalImageReplay;
         reasoning?: LocalReasoningConfig;
+        nativeJob?: NativeJobControl;
     };
 }
 
