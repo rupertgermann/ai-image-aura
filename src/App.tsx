@@ -73,8 +73,8 @@ function App() {
 
             <Presence>{archiveController.selectedImage && (
                 <ImageDetailModal
+                    key={archiveController.selectedImage.id}
                     image={archiveController.selectedImage}
-                    images={archiveViewProps.images}
                     hasPrevious={archiveController.hasPreviousImage}
                     hasNext={archiveController.hasNextImage}
                     onClose={archiveController.closeImage}
