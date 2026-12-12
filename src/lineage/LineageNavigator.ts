@@ -1,7 +1,7 @@
 import type { ArchiveImage } from '../db/types';
 import type { GenerateSessionStore } from '../generate-session/GenerateSession';
 import { dataURLtoFile } from '../utils/file';
-import type { LineageStore } from './LineageStore';
+import type { LineageStep, LineageStore } from './LineageStore';
 import { buildEditorReplay, buildGenerateReplay, isEditorReplayable, isGenerateReplayable, type EditorReplay } from './replayLineageStep';
 import { parseLocalRunInputAssets, readExactReferenceDataUrls } from './localRunInputs';
 
@@ -25,7 +25,7 @@ export interface LineageNavigator {
 }
 
 export interface LineageNavigatorDeps {
-    lineageStore: Pick<LineageStore, 'getById'>;
+    lineageStore: Pick<LineageStore, 'getById'> & Partial<Pick<LineageStore, 'getByArchiveImageId'>>;
     sessionStore: Pick<GenerateSessionStore, 'transfer'>;
     findImage: (archiveImageId: string) => Promise<ArchiveImage | null> | ArchiveImage | null;
 }
@@ -41,23 +41,9 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
             }
 
             const image = await findImage(step.archiveImageId);
-            const savedReferences = step.stepType === 'autopilot-iteration' ? step.metadata.references : undefined;
-            const referenceImages = step.metadata.referenceImages;
-            const referenceCount = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
-                ? referenceImages.count
-                : step.metadata.referenceCount;
-            const knownEmpty = step.stepType !== 'autopilot-iteration' && referenceCount === 0;
-            const exactInputs = parseLocalRunInputAssets(step.metadata.localRunInputs);
-            const references = step.metadata.localRunInputs === undefined
-                ? savedReferences ?? image?.references ?? (image || knownEmpty ? [] : null)
-                : exactInputs?.kind === 'generation' ? readExactReferenceDataUrls(exactInputs) : null;
-            if (!Array.isArray(references) || !references.every((reference) => typeof reference === 'string')) {
-                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable' };
-            }
-            try {
-                references.forEach((reference) => dataURLtoFile(reference, 'reference.png'));
-            } catch {
-                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable' };
+            const references = await replayReferences(step, image, lineageStore);
+            if (!references) {
+                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable. Your Generate session is unchanged.' };
             }
             const replay = buildGenerateReplay(image, step);
             await sessionStore.transfer({ ...replay, references });
@@ -99,4 +85,43 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 : { status: 'unavailable', reason: 'Selected step image is missing from the local archive' };
         },
     };
+}
+
+async function replayReferences(
+    step: LineageStep,
+    image: ArchiveImage | null,
+    store: LineageNavigatorDeps['lineageStore'],
+): Promise<string[] | null> {
+    const { referenceImages, localRunInputs } = step.metadata;
+    const count = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
+        ? referenceImages.count
+        : step.metadata.referenceCount;
+    if (count === 0) return [];
+
+    let references: unknown;
+    if (localRunInputs !== undefined) {
+        const inputs = parseLocalRunInputAssets(localRunInputs);
+        references = inputs?.kind === 'generation' ? readExactReferenceDataUrls(inputs) : null;
+    } else if (step.stepType === 'autopilot-iteration') {
+        references = step.metadata.references;
+    } else if (step.stepType === 'generation' && image && count === undefined) {
+        return [];
+    } else {
+        // Legacy reference IDs point into the mutable archive. Only trust an unedited original.
+        if (step.stepType !== 'reference-generation' || step.parentStepId || step.metadata.sourceArchiveImageId
+            || !image?.references?.length || image.references.length !== count || image.timestamp !== step.timestamp) return null;
+        const history = await store.getByArchiveImageId?.(step.archiveImageId);
+        if (history?.length !== 1 || history[0].id !== step.id) return null;
+        references = image.references;
+    }
+
+    if (!Array.isArray(references) || !references.every(reference => typeof reference === 'string')) return null;
+    if (count !== undefined && references.length !== count) return null;
+    if (step.stepType === 'reference-generation' && !references.length) return null;
+    try {
+        references.forEach(reference => dataURLtoFile(reference, 'reference.png'));
+    } catch {
+        return null;
+    }
+    return references;
 }

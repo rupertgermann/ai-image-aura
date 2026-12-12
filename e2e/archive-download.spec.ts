@@ -245,3 +245,144 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
         }
     }
 });
+
+const imageApi = 'https://api.openai.com/v1/images/*';
+
+async function openMockGenerate(page: Page, baseURL: string | undefined) {
+    await page.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await page.route(imageApi, route => route.fulfill({ json: { data: [{ b64_json: fixture.toString('base64') }] } }));
+    await page.addInitScript(() => localStorage.setItem('aura_openapi_key', JSON.stringify('synthetic-key')));
+    await page.goto('/');
+}
+
+async function generateAndReadInputs(page: Page) {
+    const sent = page.waitForRequest(imageApi);
+    await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+    const request = await sent;
+    const endpoint = new URL(request.url()).pathname;
+    const references: string[] = [];
+    if (endpoint === '/v1/images/edits') {
+        const form = await new Response(new Uint8Array(request.postDataBuffer() ?? []), {
+            headers: { 'content-type': request.headers()['content-type'] },
+        }).formData();
+        for (const file of form.getAll('image[]')) {
+            if (!(file instanceof File)) throw new Error('Expected a reference image');
+            references.push(Buffer.from(await file.arrayBuffer()).toString('base64'));
+        }
+    }
+    await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();
+    return { endpoint, references };
+}
+
+function png(name: string, buffer: Buffer) {
+    return { name, mimeType: 'image/png', buffer };
+}
+
+async function saveAndReplaceReferences(page: Page, count: number, replacements: ReturnType<typeof png>[]) {
+    await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
+    await page.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByText('AI transform', { exact: true }).click();
+    const editor = page.locator('fieldset');
+    for (let index = count; index > 0; index--) {
+        await editor.getByRole('button', { name: `Remove reference ${index}` }).click();
+    }
+    await expect(editor.getByRole('button', { name: /Remove reference/ })).toHaveCount(0);
+    await editor.getByLabel('Add reference images').setInputFiles(replacements);
+    await expect(editor.getByRole('button', { name: /Remove reference/ })).toHaveCount(replacements.length);
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+}
+
+test('text-only generation stays text-only after adding an Editor reference', async ({ page, baseURL }, testInfo) => {
+    await openMockGenerate(page, baseURL);
+    await page.getByLabel('Image model', { exact: true }).selectOption(OPENAI_IMAGE_MODEL);
+    await page.getByLabel('Prompt', { exact: true }).fill(prompt);
+    const original = await generateAndReadInputs(page);
+    expect(original).toEqual({ endpoint: '/v1/images/generations', references: [] });
+    await saveAndReplaceReferences(page, 0, [png('later.png', fixture)]);
+    await page.getByRole('button', { name: `Open image: ${prompt}` }).click();
+    await page.getByRole('button', { name: 'Load in Generate' }).click();
+    const replay = await generateAndReadInputs(page);
+    await writeFile(testInfo.outputPath('requests.json'), JSON.stringify({ original, replay }, null, 2));
+    expect(replay).toEqual(original);
+});
+
+test('ordered generation references survive an Editor overwrite and ZIP transfer', async ({ browser, page, baseURL }, testInfo) => {
+    test.slow();
+    await openMockGenerate(page, baseURL);
+    const [red, blue, green] = (await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 32;
+        const drawing = canvas.getContext('2d')!;
+        return ['red', 'blue', 'green'].map(color => {
+            drawing.fillStyle = color;
+            drawing.fillRect(0, 0, 32, 32);
+            return canvas.toDataURL().split(',')[1];
+        });
+    })).map(encoded => Buffer.from(encoded, 'base64'));
+    await page.getByLabel('Image model', { exact: true }).selectOption(OPENAI_IMAGE_MODEL);
+    await page.getByLabel('Prompt', { exact: true }).fill(prompt);
+    await page.getByLabel('Add reference images').setInputFiles([png('red.png', red), png('blue.png', blue)]);
+    const original = await generateAndReadInputs(page);
+    expect(original).toEqual({ endpoint: '/v1/images/edits', references: [red.toString('base64'), blue.toString('base64')] });
+    await saveAndReplaceReferences(page, 2, [png('green.png', green), png('squares.png', fixture)]);
+    await page.getByRole('button', { name: `Select image: ${prompt}` }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download as ZIP' }).click();
+    const path = testInfo.outputPath('overwritten.zip');
+    await (await download).saveAs(path);
+
+    const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
+    try {
+        await openMockGenerate(restored, baseURL);
+        const summary = await importIntoEmptyArchive(restored, await readFile(path));
+        expect(summary.missingAssetFiles).toEqual([]);
+        await restored.reload();
+        await restored.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true }).click();
+        await restored.getByRole('button', { name: `Open image: ${prompt}` }).click();
+        await restored.getByRole('button', { name: 'Load in Generate' }).click();
+        const replay = await generateAndReadInputs(restored);
+        await writeFile(testInfo.outputPath('requests.json'), JSON.stringify({ original, replay }, null, 2));
+        expect(replay).toEqual(original);
+    } finally {
+        await restored.close();
+    }
+});
+
+for (const [source, metadata] of Object.entries({
+    'legacy overwrite': { referenceCount: 1 },
+    'missing ZIP file': { referenceCount: 1, localRunInputs: { kind: 'generation', references: [{ fileName: 'missing.png', mimeType: 'image/png' }] } },
+    'empty snapshot': { localRunInputs: { kind: 'generation', references: [] } },
+})) {
+    test(`missing original generation inputs leave the unsaved session intact (${source})`, async ({ page, baseURL }, testInfo) => {
+        await openMockGenerate(page, baseURL);
+        const zip = new JSZip();
+        zip.file('aura-old.png', fixture).file('replacement.png', fixture);
+        zip.file('archive-manifest.json', JSON.stringify({ version: 1, images: [{
+            id: 'old', prompt, timestamp: '2026-01-01', quality: 'high', aspectRatio: '1024x1024', background: 'auto',
+            references: [{ fileName: 'replacement.png' }],
+        }] }));
+        zip.file('lineage-manifest.json', JSON.stringify({ version: 1, steps: [
+            { id: 'original', archiveImageId: 'old', stepType: 'reference-generation', timestamp: '2026-01-01', metadata },
+            { id: 'changed', archiveImageId: 'old', stepType: 'overwrite', timestamp: '2026-01-02', parentStepId: 'original', metadata: {} },
+        ] }));
+        await importIntoEmptyArchive(page, await zip.generateAsync({ type: 'uint8array' }));
+        await page.reload();
+        await page.getByLabel('Prompt', { exact: true }).fill('Keep this draft');
+        await page.getByLabel('Add reference images').setInputFiles([png('a.png', fixture), png('b.png', fixture)]);
+        await generateAndReadInputs(page);
+        const nav = page.getByRole('navigation');
+        await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+        await page.getByRole('button', { name: `Open image: ${prompt}` }).click();
+        await page.getByRole('button', { name: 'Load in Generate' }).click();
+        await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
+        await expect(page.getByText('The reference inputs for this step are unavailable')).toBeVisible();
+        await page.reload();
+        await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+        await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('Keep this draft');
+        await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(2);
+        await expect(page.getByRole('button', { name: 'Save to Archive', exact: true })).toBeEnabled();
+        await page.screenshot({ path: testInfo.outputPath('retained-session.png') });
+    });
+}
