@@ -119,6 +119,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             const refs = await Promise.all(images.map((image) => fileToDataURL(image)));
             const maskPng = mask && source ? await encodeProviderTransformMask({ mask, source, format: 'local-grayscale' }) : undefined;
             data = await runNativeImageJob({
+                ...request.local?.nativeJob,
                 serverUrl,
                 route,
                 body: {
