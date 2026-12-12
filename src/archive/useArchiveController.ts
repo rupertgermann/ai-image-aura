@@ -8,7 +8,7 @@ interface UseArchiveControllerOptions {
     active: boolean;
     images: ArchiveImageSummary[];
     onLoadError: (error: Error) => void;
-    onDeleteImages: (ids: string[]) => Promise<void>;
+    onDeleteImages: (ids: string[]) => Promise<string[]>;
     onEditImage: (image: ArchiveImage) => void;
     onCreateSimilar: (image: ArchiveImage) => Promise<void> | void;
 }
@@ -129,17 +129,16 @@ export function useArchiveController({
             return;
         }
 
-        const idsToDelete = pendingDeleteIds;
-        await onDeleteImages(idsToDelete);
+        const deletedIds = await onDeleteImages(pendingDeleteIds);
 
         setPendingDeleteIds([]);
         setSelectedIdsState((currentSelectedIds) => {
             const remainingSelectedIds = new Set(currentSelectedIds);
-            idsToDelete.forEach((id) => remainingSelectedIds.delete(id));
+            deletedIds.forEach((id) => remainingSelectedIds.delete(id));
             return remainingSelectedIds;
         });
 
-        if (selectedImage && idsToDelete.includes(selectedImage.id)) {
+        if (selectedImage && deletedIds.includes(selectedImage.id)) {
             closeImage();
         }
     };

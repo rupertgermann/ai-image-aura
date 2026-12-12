@@ -147,12 +147,38 @@ export function useAppController() {
     }, [addToast, updateCompletionNotificationsEnabled]);
 
     const deleteImages = useCallback(async (ids: string[]) => {
+        const deletedIds: string[] = [];
         for (const id of ids) {
-            await deleteImage(id);
+            try {
+                await deleteImage(id);
+            } catch (error) {
+                // Keep the single-image retry dialog. The archive reports each bulk failure.
+                if (ids.length === 1) throw error;
+                continue;
+            }
+
+            deletedIds.push(id);
+            if (savedEditorImageId === id) {
+                setEditorBusy(false);
+                setEditingImage(null);
+                setSavedEditorImageId(null);
+                setEditorReplay(null);
+            }
+            if (editorLineageSource?.archiveImageId === id) setEditorLineageSource(null);
+            try {
+                await clearEditorDraft(id);
+            } catch {
+                addToast('Image deleted, but its Editor draft could not be removed.', 'error');
+            }
         }
 
-        addToast(ids.length === 1 ? 'Image deleted permanently' : `${ids.length} images deleted permanently`, 'info');
-    }, [addToast, deleteImage]);
+        if (deletedIds.length < ids.length) {
+            addToast(`Deleted ${deletedIds.length} of ${ids.length} images. The remaining images are still selected.`, 'error');
+        } else {
+            addToast(ids.length === 1 ? 'Image deleted permanently' : `${ids.length} images deleted permanently`, 'info');
+        }
+        return deletedIds;
+    }, [addToast, deleteImage, editorLineageSource, savedEditorImageId, setEditorLineageSource, setSavedEditorImageId]);
 
     const toggleFavorite = useCallback(async (image: ArchiveImageSummary) => {
         const nextFavorite = !image.favorite;
@@ -189,6 +215,8 @@ export function useAppController() {
         setEditorLineageSource(null);
 
         if (savedImage.id !== editingImage.id) {
+            // The original may have been deleted in another tab while this draft was open.
+            await refresh();
             addToast('Image saved as a copy', 'success');
         } else {
             await clearEditorDraft(editingImage.id);
@@ -200,7 +228,7 @@ export function useAppController() {
         setEditingImage(null);
         setSavedEditorImageId(null);
         setEditorReplay(null);
-    }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, setEditorLineageSource, setSavedEditorImageId]);
+    }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, refresh, setEditorLineageSource, setSavedEditorImageId]);
 
     const createSimilar = useCallback(async (image: ArchiveImage) => {
         if (generateBusy) {
