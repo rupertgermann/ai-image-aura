@@ -117,7 +117,10 @@ export function buildGenerateLineageMetadata(input: {
         palette: input.image.palette ?? 'none',
         sourceArchiveImageId: input.sourceArchiveImageId,
         ...(input.image.actualParameters ? { actualParameters: input.image.actualParameters } : {}),
-        ...(input.image.actualParameters?.localRun ? { localRunInputs: buildLocalRunInputAssets(input.image.references ?? []) } : {}),
+        // Hosted runs share the existing ZIP asset format with local runs.
+        ...(referenceIds.length || input.image.actualParameters?.localRun
+            ? { localRunInputs: buildLocalRunInputAssets(input.image.references ?? []) }
+            : {}),
         ...(input.image.costLedger ? { costLedger: input.image.costLedger } : {}),
         referenceImages: {
             count: referenceIds.length,
