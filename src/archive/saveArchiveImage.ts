@@ -3,7 +3,7 @@ import { mergeApiCostLedgers } from '../costs/apiCost';
 import { buildEditorLineageMetadata, type EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 import { buildGenerateLineageMetadata } from '../lineage/generateLineageMetadata';
 import { lineageStore, type LineageStore, type SaveLineageStepInput } from '../lineage/LineageStore';
-import { archiveStore, type ArchiveImageWrite, type ArchiveStore } from './ArchiveStore';
+import { archiveStore, type ArchiveStore } from './ArchiveStore';
 import type { GenerateRunDraft, GenerateLineageSource } from '../generate-session/GenerateSession';
 import type { EditorAdjustments } from '../editor/layers';
 import type { LocalImageRun } from '../local-images/LocalImageRun';
@@ -43,7 +43,7 @@ export type SaveArchiveImageRequest = GenerationSaveRequest | {
 };
 
 interface SaveArchiveImageDeps {
-    archive?: Pick<ArchiveStore, 'get' | 'save' | 'remove'> & Partial<Pick<ArchiveStore, 'withImageWrite'>>;
+    archive?: Pick<ArchiveStore, 'withImageWrite'>;
     lineage?: Pick<LineageStore, 'getByArchiveImageId' | 'save'>;
     clock?: () => string;
     makeId?: () => string;
@@ -95,7 +95,7 @@ export async function saveArchiveImage(
         };
     }
 
-    const persist = async (writer: ArchiveImageWrite) => {
+    return archive.withImageWrite(image.id, async (writer) => {
         const previous = await writer.get();
         if (request.kind === 'edit' && !request.context.isCopy) {
             if (!previous) throw new Error('This image is no longer in the archive. Use Save as copy to keep your changes.');
@@ -118,11 +118,5 @@ export async function saveArchiveImage(
             throw error;
         }
         return savedImage;
-    };
-    if (archive.withImageWrite) return archive.withImageWrite(image.id, persist);
-    return persist({
-        get: () => archive.get(image.id),
-        save: input => archive.save(input),
-        remove: () => archive.remove(image.id),
     });
 }

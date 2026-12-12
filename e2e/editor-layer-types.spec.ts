@@ -677,7 +677,8 @@ test('Archive refuses a missing or invalid raster layer and exports its original
     });
     await page.route('**/failed-layer', (route) => route.fulfill({ status: 404, contentType: 'image/png', body: expected }));
     await page.route('**/invalid-layer', (route) => route.fulfill({ contentType: 'image/png', body: '<!doctype html>' }));
-    for (const asset of [null, '/failed-layer', '/invalid-layer']) {
+    await page.route('**/truncated-layer', (route) => route.fulfill({ contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff]) }));
+    for (const asset of [null, '/failed-layer', '/invalid-layer', '/truncated-layer']) {
         await setOverlay(asset);
         await editorButton(page, `Select image: ${legacyArtwork}`).click();
         await editorButton(page, 'Download as ZIP').click();

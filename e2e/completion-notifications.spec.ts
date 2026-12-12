@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 
 const image = readFileSync(new URL('./fixtures/four-colors.png', import.meta.url));
 const generations = 'https://api.openai.com/v1/images/generations';
@@ -11,7 +12,7 @@ declare global {
 }
 
 test.beforeEach(async ({ context, page, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.route(generations, route => route.fulfill({ json: { data: [{ b64_json: image.toString('base64') }] } }));
     await page.route('https://api.openai.com/v1/responses', route => route.fulfill({
         json: { output_text: JSON.stringify({ score: 100, feedback: ['Goal met.'] }) },

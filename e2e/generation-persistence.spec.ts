@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import JSZip from 'jszip';
 import type { LineageManifest } from '../src/archive/ArchiveManifest';
 
@@ -8,7 +9,7 @@ const squares = `data:image/png;base64,${fixture.toString('base64')}`;
 const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 test.beforeEach(async ({ context, page, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     await page.evaluate(() => localStorage.setItem('aura_openapi_key', JSON.stringify('synthetic-key')));
 });
@@ -103,7 +104,7 @@ test('an exported Autopilot run replays each iteration from current and legacy Z
         }
         const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
         try {
-            await restored.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+            await blockExternalRequests(restored, baseURL);
             await restored.goto('/');
             const summary = await restored.evaluate(async (data) => {
                 const transfer = '/src/archive/ArchiveTransfer.ts';
@@ -166,6 +167,12 @@ test('Archive transfers protect a partially saved batch through reload, download
         await expect(first.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
     };
     await saveFirst();
+    const replaceReference = () => page.getByLabel('Add reference images').setInputFiles({
+        name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(dot.split(',')[1], 'base64'),
+    });
+    const removeReference = page.getByRole('button', { name: 'Remove reference 1', exact: true });
+    await removeReference.click();
+    await replaceReference();
     const warning = page.getByRole('dialog', { name: 'Replace unsaved results?' });
     for (const action of ['Create Similar', 'Load in Generate', 'Fork from this step']) {
         await openSource(action);
@@ -176,8 +183,14 @@ test('Archive transfers protect a partially saved batch through reload, download
     await page.reload();
     await nav.getByRole('button', { name: 'Generate', exact: true }).click();
     await expect(prompt).toHaveValue('Two variations');
-    await expect(page.getByAltText('Reference 1', { exact: true })).toHaveJSProperty('naturalWidth', 128);
+    await expect(page.getByAltText('Reference 1', { exact: true })).toHaveJSProperty('naturalWidth', 1);
+    await removeReference.click();
+    await openSource('Create Similar');
+    await warning.getByRole('button', { name: 'Keep results' }).click();
+    await page.reload();
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
     await expect(first.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
+    await expect(removeReference).toHaveCount(0);
     const download = page.waitForEvent('download');
     await second.getByRole('button', { name: 'Download' }).click();
     const file = testInfo.outputPath('kept-result.png');
@@ -195,9 +208,14 @@ test('Archive transfers protect a partially saved batch through reload, download
     await page.keyboard.press('Escape');
 
     await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await replaceReference();
     await saveFirst();
+    await removeReference.click();
+    await page.getByLabel('Add reference images').setInputFiles({ name: 'squares.png', mimeType: 'image/png', buffer: fixture });
     await openSource('Create Similar');
     await warning.getByRole('button', { name: 'Continue' }).click();
+    await expect(prompt).toHaveValue('Original');
+    await page.reload();
     await expect(prompt).toHaveValue('Original');
     await expect(page.getByAltText(/^Generated result/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(0);

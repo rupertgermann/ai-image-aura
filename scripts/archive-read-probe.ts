@@ -3,7 +3,6 @@ type Read = { key: string; characters: number };
 declare global {
     interface Window {
         archiveReads: Read[];
-        archiveScanned: boolean;
     }
 }
 
@@ -18,15 +17,6 @@ export function observeArchiveReads() {
                 if (typeof request.result === 'string') window.archiveReads.push({ key, characters: request.result.length });
             });
         }
-        return request;
-    };
-    // Both cold startup paths enumerate storage keys to recover orphaned images.
-    const keys = IDBObjectStore.prototype.getAllKeys;
-    IDBObjectStore.prototype.getAllKeys = function (...args) {
-        const request = keys.apply(this, args);
-        request.addEventListener('success', () => {
-            if (request.result.includes('img_perf-299')) window.archiveScanned = true;
-        });
         return request;
     };
 }

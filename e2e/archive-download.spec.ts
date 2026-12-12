@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import type { ArchiveManifest, LineageManifest } from '../src/archive/ArchiveManifest';
 import { OPENAI_IMAGE_MODEL } from '../src/utils/openaiModels';
 
@@ -22,7 +23,7 @@ async function importArchive(restored: Page, zipBytes: Uint8Array, mode: 'fresh'
 }
 
 test('Archive downloads only the selection and restores an editable copy with its assets and lineage', async ({ page, context, browser, baseURL }, testInfo) => {
-    await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     await page.evaluate(async ({ prompt, sourceId, base64, model }) => {
         const archivePath = '/src/archive/ArchiveStore.ts';
@@ -111,7 +112,7 @@ test('Archive downloads only the selection and restores an editable copy with it
     await page.screenshot({ path: testInfo.outputPath('download-selection.png'), fullPage: true });
 
     const restoredContext = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
-    await restoredContext.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(restoredContext, baseURL);
     try {
         const restored = await restoredContext.newPage();
         await restored.goto('/');
@@ -149,7 +150,7 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
     const provider = 'https://generativelanguage.googleapis.com/**';
     const response = { candidates: [{ content: { parts: [{ inlineData: { data: fixture.toString('base64') } }] } }] };
     async function openApp(target: Page) {
-        await target.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+        await blockExternalRequests(target, baseURL);
         await target.route(provider, route => route.fulfill({ json: response }));
         await target.addInitScript(() => localStorage.setItem('aura_google_api_key', JSON.stringify('synthetic-key')));
         await target.goto('/');
@@ -166,7 +167,8 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
     })).map(base64 => Buffer.from(base64, 'base64'));
     await page.getByLabel('Image model', { exact: true }).selectOption('nano-banana-pro');
     await page.getByLabel('Add reference images').setInputFiles([
-        { name: 'green.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+        // A mislabeled upload must not propagate into either the archive or replay assets.
+        { name: 'green.png', mimeType: 'image/png', buffer: jpeg },
         { name: 'squares.png', mimeType: 'image/png', buffer: fixture },
     ]);
     await page.getByLabel('Prompt', { exact: true }).fill(prompt);
@@ -189,7 +191,9 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
     const layer = image.layerStack!.layers.find(layer => layer.kind === 'uploaded');
     if (!layer || !('assetFileName' in layer)) throw new Error('Missing uploaded layer');
     const [photo, squares] = image.references;
+    const [savedInput] = zip.file(/-local-reference-1\.[^.]+$/);
     for (const [file, extension, signature, original] of [
+        [savedInput.name, /\.jpe?g$/, /^ffd8ff/, jpeg],
         [photo.fileName, /\.jpe?g$/, /^ffd8ff/, jpeg],
         [squares.fileName, /\.png$/, /^89504e470d0a1a0a/, fixture],
         [layer.assetFileName, /\.webp$/, /^52494646.{8}57454250/, webp],
@@ -212,6 +216,8 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
             photo.fileName = renameAsPng(photo.fileName, jpeg);
             layer.assetFileName = renameAsPng(layer.assetFileName, webp);
             zip.file('archive-manifest.json', JSON.stringify(manifest));
+            const lineage = await zip.file('lineage-manifest.json')!.async('text');
+            zip.file('lineage-manifest.json', lineage.replaceAll('"image/jpeg"', '"image/png"'));
             input = await zip.generateAsync({ type: 'nodebuffer' });
         }
         const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
@@ -249,7 +255,7 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
 const imageApi = 'https://api.openai.com/v1/images/*';
 
 async function openMockGenerate(page: Page, baseURL: string | undefined) {
-    await page.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(page, baseURL);
     await page.route(imageApi, route => route.fulfill({ json: { data: [{ b64_json: fixture.toString('base64') }] } }));
     await page.addInitScript(() => localStorage.setItem('aura_openapi_key', JSON.stringify('synthetic-key')));
     await page.goto('/');
@@ -363,6 +369,7 @@ test('ordered generation references survive an Editor overwrite and ZIP transfer
 });
 
 for (const [source, metadata] of Object.entries({
+    'recovered legacy step': { referenceImages: { count: 1, ids: ['old:reference:0'] } },
     'legacy overwrite': { referenceCount: 1 },
     'missing ZIP file': { referenceCount: 1, localRunInputs: { kind: 'generation', references: [{ fileName: 'missing.png', mimeType: 'image/png' }] } },
     'empty snapshot': { localRunInputs: { kind: 'generation', references: [] } },
@@ -377,7 +384,9 @@ for (const [source, metadata] of Object.entries({
         }] }));
         zip.file('lineage-manifest.json', JSON.stringify({ version: 1, steps: [
             { id: 'original', archiveImageId: 'old', stepType: 'reference-generation', timestamp: '2026-01-01', metadata },
-            { id: 'changed', archiveImageId: 'old', stepType: 'overwrite', timestamp: '2026-01-02', parentStepId: 'original', metadata: {} },
+            ...(source === 'recovered legacy step' ? [] : [
+                { id: 'changed', archiveImageId: 'old', stepType: 'overwrite', timestamp: '2026-01-02', parentStepId: 'original', metadata: {} },
+            ]),
         ] }));
         await importArchive(page, await zip.generateAsync({ type: 'uint8array' }));
         await page.reload();

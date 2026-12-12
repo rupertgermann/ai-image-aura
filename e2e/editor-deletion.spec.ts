@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 
 const imageUrl = `data:image/png;base64,${readFileSync(new URL('./fixtures/four-colors.png', import.meta.url)).toString('base64')}`;
 
 test.beforeEach(async ({ page, context, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     await page.evaluate(async url => {
         const archivePath = '/src/archive/ArchiveStore.ts';
@@ -114,7 +115,7 @@ test('bulk deletion keeps the failed image selected and preserves its active dra
     for (const id of ['A', 'B']) {
         await page.getByRole('button', { name: `Select image: Study ${id}`, exact: true }).click();
     }
-    await page.getByRole('button', { name: 'Delete selected' }).click();
+    await page.getByRole('button', { name: 'Delete selected', exact: true }).click();
     await page.getByRole('button', { name: 'Delete 2 images', exact: true }).click();
     await expect.poll(() => editorStorage(page)).toEqual({
         drafts: ['editor_A_draft'], legacy: 'legacy', imageId: 'A', lineage: { archiveImageId: 'A', stepId: 'edit-A' },

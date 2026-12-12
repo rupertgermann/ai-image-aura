@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 
 test('malformed provider keys leave Archive and Settings accessible and can be replaced', async ({ context, page, baseURL }, testInfo) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     const seed = await page.addInitScript(() => {
         localStorage.setItem('aura_openapi_key', JSON.stringify({ key: 'invalid' }));
         localStorage.setItem('aura_google_api_key', JSON.stringify(['invalid']));

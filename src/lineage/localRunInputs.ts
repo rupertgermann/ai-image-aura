@@ -80,6 +80,16 @@ export function readEditorLocalRunInputs(value: unknown): EditorLocalRunInputs |
     };
 }
 
+export function parseDraftLocalRunInputs(value: unknown): EditorLocalRunInputs | undefined {
+    const isDataUrl = (url: unknown): url is string => typeof url === 'string' && !!getDataUrlMimeType(url);
+    if (!isRecord(value) || !isDataUrl(value.target)
+        || !Array.isArray(value.references) || !value.references.every(isDataUrl)) return undefined;
+    const targetDimensions = parseDimensions(value.targetDimensions);
+    if ((!targetDimensions && value.targetDimensions !== undefined)
+        || (value.compositionContext !== undefined && !isDataUrl(value.compositionContext))) return undefined;
+    return { target: value.target, targetDimensions, compositionContext: value.compositionContext, references: value.references };
+}
+
 function createAsset(dataUrl: string): LocalRunInputAsset {
     const mimeType = getDataUrlMimeType(dataUrl);
     if (!mimeType) throw new Error('A saved local image input has an invalid data URL.');

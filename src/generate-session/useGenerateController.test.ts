@@ -1,3 +1,4 @@
+import { testArchiveWriter } from '../archive/testArchiveWriter';
 import { describe, expect, it, vi } from 'vitest';
 import { createAutopilotSession } from '../autopilot/AutopilotSession';
 import { saveArchiveImage, type GenerationSaveRequest } from '../archive/saveArchiveImage';
@@ -65,7 +66,7 @@ describe('Generate controller batch result slots', () => {
             usedReferences: [],
             runLineageSource: null,
             serializeReferences: vi.fn(async () => []),
-            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: { get: async () => null, save: saveImage, remove: vi.fn() }, lineage: { getByArchiveImageId: vi.fn(async () => []), save: vi.fn(async (step) => ({ ...step, id: 'step' })) } }),
+            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: testArchiveWriter({ save: saveImage }), lineage: { getByArchiveImageId: vi.fn(async () => []), save: vi.fn(async (step) => ({ ...step, id: 'step' })) } }),
             onSaved: (nextResults: typeof results) => { results = nextResults; }
         };
         await expect(saveGenerateResultSlots({ ...input, results })).rejects.toThrow('Disk full');
@@ -124,10 +125,10 @@ describe('Generate controller batch result slots', () => {
             usedReferences: [],
             runLineageSource: null,
             serializeReferences: vi.fn(async () => []),
-            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: { get: async () => null, save: vi.fn(async (image) => {
+            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: testArchiveWriter({ save: vi.fn(async (image) => {
                 savedImages.push(image.id);
                 return image;
-            }), remove: vi.fn() }, lineage: {
+            }) }), lineage: {
                 getByArchiveImageId: vi.fn(async () => []),
                 save: vi.fn(async (input) => ({
                     id: input.id ?? 'lineage-step',
@@ -336,7 +337,7 @@ describe('Generate controller Reference image provenance', () => {
             usedReferences: snapshot!.references,
             runLineageSource: snapshot!.lineageSource,
             serializeReferences: serializeCurrentReferences,
-            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: { get: async () => null, save: saveImage, remove: vi.fn() }, lineage: { getByArchiveImageId: vi.fn(async () => []), save: saveLineage } }),
+            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: testArchiveWriter({ save: saveImage }), lineage: { getByArchiveImageId: vi.fn(async () => []), save: saveLineage } }),
             createArchiveImageId: () => 'reference-archive'
         });
 
@@ -417,7 +418,7 @@ describe('Generate controller Autopilot archive controls', () => {
             usedReferences: finalSnapshot!.references,
             runLineageSource: finalSnapshot!.lineageSource,
             serializeReferences: vi.fn(async () => []),
-            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: { get: async () => null, save: saveImage, remove: vi.fn() }, lineage: { getByArchiveImageId: vi.fn(async () => []), save: saveLineage } }),
+            saveImage: (request: GenerationSaveRequest) => saveArchiveImage(request, { archive: testArchiveWriter({ save: saveImage }), lineage: { getByArchiveImageId: vi.fn(async () => []), save: saveLineage } }),
             createArchiveImageId: () => 'saved-best'
         });
 

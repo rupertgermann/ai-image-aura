@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { testArchiveWriter } from '../archive/testArchiveWriter';
+import { describe, expect, it } from 'vitest';
 import { createLineageStore, type LineageMetadataPort, type LineageStep } from '../lineage/LineageStore';
 import { saveArchiveImage } from '../archive/saveArchiveImage';
 import type { ArchiveImage } from '../db/types';
@@ -44,7 +45,7 @@ describe('saveArchiveImage generation', () => {
             qwenImage2_1: { aspectRatio: '9:16' as const, imageSize: '2K' as const, background: 'transparent' as const, batchSize: 3 },
         };
 
-        await saveArchiveImage({ kind: 'generation', image: image, source: null, runDraft: runDraft }, { archive: { get: async () => null, save: async (nextImage) => createArchiveImage(nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: image, source: null, runDraft: runDraft }, { archive: testArchiveWriter(), lineage: lineage });
         const [step] = await lineage.getByArchiveImageId(image.id);
         expect(step.metadata).toMatchObject({
             model: QWEN_IMAGE_2_1_IMAGE_MODEL,
@@ -62,7 +63,7 @@ describe('saveArchiveImage generation', () => {
             references: ['data:image/png;base64,aaa', 'data:image/png;base64,bbb'],
         });
 
-        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         await expect(lineage.getByArchiveImageId('generated-2')).resolves.toEqual([
             expect.objectContaining({
@@ -99,7 +100,7 @@ describe('saveArchiveImage generation', () => {
             actualParameters,
         });
 
-        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         await expect(lineage.getByArchiveImageId('generated-with-actuals')).resolves.toEqual([
             expect.objectContaining({
@@ -124,7 +125,7 @@ describe('saveArchiveImage generation', () => {
             height: 1152,
         });
 
-        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: image, source: source, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         await expect(lineage.getByArchiveImageId('generated-nano')).resolves.toEqual([
             expect.objectContaining({
@@ -172,7 +173,7 @@ describe('saveArchiveImage generation', () => {
             metadata: { prompt: 'refined prompt' },
         });
 
-        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'branch-image' }), source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'branch-image' }), source: source, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         await expect(lineage.getByArchiveImageId('branch-image')).resolves.toEqual([
             expect.objectContaining({
@@ -202,7 +203,7 @@ describe('saveArchiveImage generation', () => {
             metadata: { prompt: 'newest prompt' },
         });
 
-        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'forked-image' }), source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'forked-image' }), source: source, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         const steps = await lineage.getByArchiveImageId('forked-image');
         expect(steps.at(-1)).toEqual(expect.objectContaining({
@@ -221,8 +222,8 @@ describe('saveArchiveImage generation', () => {
         });
         const lineageSource = { archiveImageId: 'source-image' };
 
-        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'batch-result-1' }), source: lineageSource, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
-        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'batch-result-2' }), source: lineageSource, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async (nextImage) => nextImage), remove: vi.fn() }, lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'batch-result-1' }), source: lineageSource, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
+        await saveArchiveImage({ kind: 'generation', image: createArchiveImage({ id: 'batch-result-2' }), source: lineageSource, runDraft: null }, { archive: testArchiveWriter(), lineage: lineage });
 
         await expect(lineage.getByArchiveImageId('batch-result-1')).resolves.toEqual([
             expect.objectContaining({ parentStepId: 'step-1' }),
@@ -237,9 +238,7 @@ describe('saveArchiveImage generation', () => {
         const source = { archiveImageId: 'source-image' };
         const error = new Error('disk full');
 
-        await expect(saveArchiveImage({ kind: 'generation', image: createArchiveImage(), source: source, runDraft: null }, { archive: { get: async () => null, save: vi.fn(async () => {
-                throw error;
-            }), remove: vi.fn() }, lineage: lineage })).rejects.toThrow(error);
+        await expect(saveArchiveImage({ kind: 'generation', image: createArchiveImage(), source: source, runDraft: null }, { archive: testArchiveWriter({ save: async () => { throw error; } }), lineage: lineage })).rejects.toThrow(error);
 
         await expect(lineage.getByArchiveImageId('generated-1')).resolves.toEqual([]);
     });

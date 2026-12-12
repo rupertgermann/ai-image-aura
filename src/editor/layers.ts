@@ -12,7 +12,7 @@ import {
     type ImageAdjustments,
 } from '../db/types';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
-import type { ImageModelSlug } from '../utils/openaiModels';
+import type { StoredImageModelSlug } from '../utils/openaiModels';
 import type { LocalImageRun } from '../local-images/LocalImageRun';
 import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
 import { measureTextLayer, validateLayerContentSize } from './layerContent';
@@ -37,7 +37,7 @@ export function hasAdjustments(adjustments: EditorAdjustments | undefined): bool
 
 export interface DraftAiTransform extends AiTransformTargetMetadata {
     aiEditPrompt: string;
-    aiEditModel: ImageModelSlug;
+    aiEditModel: StoredImageModelSlug;
     resultLayerIds: string[];
     costLedger?: ApiCostLedger;
     transformMask?: EditorLineageTransformMaskAsset | null;
@@ -125,9 +125,12 @@ export function createEditorDraft(image: ArchiveImage): EditorDraft {
 }
 
 export function repairEditorDraftForImage(draft: EditorDraft, image: ArchiveImage): EditorDraft {
+    // Another tab may have saved a transform while this draft kept newer adjustments.
+    const savedResults = new Set(image.layerStack?.layers.filter(layer => layer.kind === 'ai-result').map(layer => layer.id));
     return {
         ...draft,
         layerStack: repairLayerStackDimensions(normalizeLayerStack(draft.layerStack), image),
+        pendingAiTransforms: draft.pendingAiTransforms?.filter(edit => !edit.resultLayerIds.some(id => savedResults.has(id))),
     };
 }
 

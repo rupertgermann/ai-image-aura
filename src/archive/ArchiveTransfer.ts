@@ -258,9 +258,11 @@ async function addLineageAssetsToZip(zip: JSZip, steps: LineageStep[]): Promise<
         if (inputs) {
             nextStep.metadata.localRunInputs = await mapLocalRunInputAssets(inputs, async (asset, role) => {
                 if (!('dataUrl' in asset)) return asset;
-                const fileName = `aura-${step.id}-local-${role}.${getImageExtension(asset.mimeType)}`;
-                zip.file(fileName, await imageUrlToBytes(asset.dataUrl));
-                return { fileName, mimeType: asset.mimeType };
+                const bytes = await imageUrlToBytes(asset.dataUrl);
+                const type = rasterMimeType(bytes);
+                const fileName = `aura-${step.id}-local-${role}.${type ? rasterFileExtension(type) : 'bin'}`;
+                zip.file(fileName, bytes);
+                return { fileName, mimeType: type ?? asset.mimeType };
             });
         }
 
@@ -294,7 +296,9 @@ async function hydrateLineageAssetsFromZip(zip: JSZip, step: LineageStep, missin
                 missingAssetFiles.push(asset.fileName);
                 return asset;
             }
-            return { dataUrl: bytesToDataUrl(await file.async('uint8array'), asset.mimeType), mimeType: asset.mimeType };
+            const bytes = await file.async('uint8array');
+            const mimeType = rasterMimeType(bytes) ?? asset.mimeType;
+            return { dataUrl: bytesToDataUrl(bytes, mimeType), mimeType };
         });
     }
 
@@ -311,10 +315,6 @@ async function mapLocalRunInputAssets(
     const target = await map(assets.target, 'target');
     const compositionContext = assets.compositionContext ? await map(assets.compositionContext, 'context') : undefined;
     return { ...assets, target, references, ...(compositionContext ? { compositionContext } : {}) };
-}
-
-function getImageExtension(mimeType: string): string {
-    return /^(image\/)(png|jpeg|webp|gif)$/.exec(mimeType)?.[2] ?? 'bin';
 }
 
 // Older archives may label a JPEG as PNG. Check the encoded bytes, even for data URLs.
@@ -342,6 +342,10 @@ async function addLayerToZip(zip: JSZip, image: ArchiveImage, layer: ArchiveLaye
             const bytes = await imageUrlToBytes(assetUrl);
             const mimeType = rasterMimeType(bytes);
             if (!mimeType) throw new Error('Invalid raster image data');
+            if (typeof window !== 'undefined') {
+                const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+                bitmap.close();
+            }
             const assetFileName = `${fileName}.${rasterFileExtension(mimeType)}`;
             zip.file(assetFileName, bytes);
             return { ...metadata, assetFileName };

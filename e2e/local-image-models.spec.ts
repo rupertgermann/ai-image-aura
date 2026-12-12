@@ -395,6 +395,29 @@ test('Single Shot stops a stalled native job before or after acknowledgement and
     await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
 });
 
+test('Single Shot recovers when model discovery stalls before a native job', async ({ context, page, baseURL }, testInfo) => {
+    await page.clock.install();
+    const { unexpected, generate, result } = await openNativeGeneration(context, page, baseURL);
+    await expect(generate).toBeEnabled();
+    const requests = await mockNativeJobs(context, async (path, route) => route.fulfill({
+        headers: cors, json: path === 'img_gen' ? { id: 'retry' } : completedJob(fourColors),
+    }));
+    const models = `${imageOrigin}/v1/models`;
+    await context.route(models, () => {}, { times: 1 });
+    const waiting = page.waitForRequest(models);
+    await generate.click();
+    await waiting;
+    await page.clock.fastForward(180_000);
+    const dialog = page.getByRole('dialog', { name: 'Generate error', exact: true });
+    await expect(dialog.getByRole('alert')).toContainText(/could not reach|timed out/i);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    expect(requests).toEqual([]);
+    await generate.click();
+    await expect(result).toHaveAttribute('src', pngUrl(fourColors));
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
+});
+
 test('Single Shot times out an unanswered native job request and explains unconfirmed cancellation', async ({ context, page, baseURL }, testInfo) => {
     await page.clock.install();
     const { unexpected, generate } = await openNativeGeneration(context, page, baseURL);
@@ -646,6 +669,7 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     expect(await Promise.all(image.references.map(({ fileName }) => readZipFile(zip, fileName).async('base64')))).toEqual([portrait, fourColors]);
     await page.getByRole('button', { name: /^Open image:/ }).click();
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     const generate = page.getByRole('button', { name: 'Generate image', exact: true });
     await generate.click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();
