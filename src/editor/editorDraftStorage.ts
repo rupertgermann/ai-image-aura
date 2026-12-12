@@ -31,8 +31,19 @@ function restoreDraft(value: unknown): EditorDraft {
     const selectedLayerIds = readDraftStringList(value.selectedLayerIds, 'draft selection');
     const primarySelectedLayerId = value.primarySelectedLayerId === null
         ? null : requireString(value.primarySelectedLayerId, 'draft primary selection');
-    // Keep earlier drafts' AI save provenance while normalizing the editable state.
-    return { ...value, layerStack, adjustments, references, selectedLayerIds, primarySelectedLayerId };
+    // Older drafts kept only the most recent transform.
+    const { aiTransformProvenance, ...draft } = value;
+    if (isRecord(aiTransformProvenance) && typeof aiTransformProvenance.aiResultLayerId === 'string') {
+        draft.pendingAiTransforms = [{ ...aiTransformProvenance, resultLayerIds: [aiTransformProvenance.aiResultLayerId] }];
+    }
+    if (draft.pendingAiTransforms !== undefined) {
+        if (!Array.isArray(draft.pendingAiTransforms)) throw new Error('Invalid draft transforms');
+        for (const edit of draft.pendingAiTransforms) {
+            if (!isRecord(edit)) throw new Error('Invalid draft transform');
+            readDraftStringList(edit.resultLayerIds, 'draft result layers');
+        }
+    }
+    return { ...draft, layerStack, adjustments, references, selectedLayerIds, primarySelectedLayerId };
 }
 
 function readDraftStringList(value: unknown, label: string) {

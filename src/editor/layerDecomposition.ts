@@ -61,18 +61,17 @@ export async function runLayerDecomposition({ draft, plan, credential, layerCoun
         layerStack,
         selectedLayerIds: [topLayer.id],
         primarySelectedLayerId: topLayer.id,
-        aiTransformProvenance: {
+        pendingAiTransforms: [...(draft.pendingAiTransforms ?? []), {
             ...plan.metadata,
             aiEditPrompt: '',
             aiEditModel: QWEN_IMAGE_LAYERED_IMAGE_MODEL,
-            aiResultLayerId: topLayer.id,
-            aiResultLayerName: topLayer.name,
+            resultLayerIds: layers.map((layer) => layer.id).reverse(),
             localRun: result.localRun,
             localRunInputs: result.localRun ? {
                 target: await fileToDataURL(sourceImage),
                 targetDimensions: sourceDimensions,
                 references: [],
             } : undefined,
-        },
+        }],
     };
 }
