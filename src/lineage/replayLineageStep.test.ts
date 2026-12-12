@@ -125,7 +125,7 @@ describe('replayLineageStep', () => {
             model: OPENAI_IMAGE_MODEL,
         }));
         expect(replay?.mask?.image).toBeInstanceOf(File);
-        await expect(replay?.mask?.image.text()).resolves.toBe('mask');
+        await expect(replay?.mask?.image?.text()).resolves.toBe('mask');
     });
 
     it('hydrates a generate draft from an autopilot step without an archive image fallback', () => {
