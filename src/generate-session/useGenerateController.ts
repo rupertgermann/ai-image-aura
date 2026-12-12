@@ -252,7 +252,11 @@ export function notifyGenerateCompletion({
         return;
     }
 
-    notificationPort.showCompletion({ title, body });
+    try {
+        notificationPort.showCompletion({ title, body });
+    } catch {
+        // Browsers can reject notification delivery even with permission granted.
+    }
 }
 
 function createAutopilotCompletionNotification(result: AutopilotSessionResult): CompletionNotificationPayload {
@@ -520,6 +524,10 @@ export function useGenerateController({
                 body: message,
             };
         } finally {
+            if (!controller.signal.aborted) {
+                runningRef.current = false;
+                setLoading(false);
+            }
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -527,10 +535,6 @@ export function useGenerateController({
                     notificationPort: completionNotificationPort,
                     ...completionNotification,
                 });
-            }
-            if (!controller.signal.aborted) {
-                runningRef.current = false;
-                setLoading(false);
             }
         }
     }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, localReasoning, referenceImages, session, updateDraft, workflow]);
@@ -663,6 +667,10 @@ export function useGenerateController({
             };
             return null;
         } finally {
+            setAutopilotPreview(null);
+            autopilotSessionRef.current = null;
+            runningRef.current = false;
+            setLoading(false);
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -671,10 +679,6 @@ export function useGenerateController({
                     ...completionNotification,
                 });
             }
-            setAutopilotPreview(null);
-            autopilotSessionRef.current = null;
-            runningRef.current = false;
-            setLoading(false);
         }
     }, [adoptBatch, currentResult, imageCredential, completionNotificationPort, completionNotificationsEnabled, createAutopilot, draft, getProviderCredential, goalTranslationCostContext, isDocumentHidden, lineage, localReasoning, reasoningModel, referenceImages, session, updateDraft, workflow]);
 
