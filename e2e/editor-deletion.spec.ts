@@ -127,3 +127,67 @@ test('bulk deletion keeps the failed image selected and preserves its active dra
     await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled();
     await page.screenshot({ path: testInfo.outputPath('failed-deletion-draft.png') });
 });
+
+declare global {
+    interface Window {
+        finishImageWrite?: () => void;
+    }
+}
+
+// Delay a single IndexedDB write without blocking another tab's transactions.
+async function holdImageWrite(page: Page) {
+    await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+            if (key !== 'img_A') return put.call(this, value, key);
+            IDBObjectStore.prototype.put = put;
+            const { name, transaction } = this;
+            transaction.addEventListener('complete', event => {
+                event.stopImmediatePropagation();
+                window.finishImageWrite = () => {
+                    const delayed = transaction.db.transaction(name, 'readwrite');
+                    delayed.objectStore(name).put(value, key);
+                    delayed.oncomplete = () => transaction.dispatchEvent(new Event('complete'));
+                };
+            }, { once: true });
+            return this.get(key);
+        };
+    });
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.waitForFunction(() => !!window.finishImageWrite);
+}
+
+for (const action of ['delete', 'favorite']) {
+    test(`a second tab can ${action} an image during an Editor overwrite without losing its change`, async ({ page, context }, testInfo) => {
+        await page.getByRole('button', { name: 'Open image: Study A' }).click();
+        await page.getByRole('button', { name: 'Load in Editor' }).click();
+        await page.getByRole('button', { name: 'B&W' }).click();
+        const second = await context.newPage();
+        await second.goto('/');
+        await navigate(second, 'Archive');
+        const open = second.getByRole('button', { name: 'Open image: Study A' });
+        const card = second.getByRole('article').filter({ has: open });
+        await expect(open).toBeVisible();
+        await holdImageWrite(page);
+        if (action === 'delete') {
+            await open.click();
+            await second.getByRole('button', { name: 'Delete Permanently' }).click();
+            await second.getByRole('button', { name: 'Delete image', exact: true }).click();
+        } else {
+            await card.getByRole('button', { name: 'Add to favorites' }).click();
+        }
+
+        // Release the write once the second operation has either finished or queued.
+        const notice = second.getByText(action === 'delete' ? 'Image deleted permanently' : 'Added to favorites');
+        await expect.poll(async () => await notice.isVisible()
+            || await second.evaluate(async () => !!(await navigator.locks.query()).pending?.length)).toBe(true);
+        await page.evaluate(() => window.finishImageWrite!());
+        await expect(notice).toBeVisible();
+        await expect(page.getByText('Changes saved')).toBeVisible();
+        await second.reload();
+        await expect(second.getByRole('button', { name: 'Open image: Study B' })).toBeVisible();
+        if (action === 'delete') await expect(open).toHaveCount(0);
+        else await expect(card.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
+        await second.screenshot({ path: testInfo.outputPath(`concurrent-${action}.png`) });
+    });
+}

@@ -13,7 +13,14 @@ export function summarizeImage({ id, prompt, timestamp, quality, favorite, costL
     return { id, prompt, timestamp, quality, favorite, costLedger };
 }
 
+export interface ArchiveImageWrite {
+    get(): Promise<ArchiveImage | null>;
+    save(input: SaveArchiveImageInput): Promise<ArchiveImage>;
+    remove(): Promise<void>;
+}
+
 export interface ArchiveStore {
+    withImageWrite<T>(id: string, write: (image: ArchiveImageWrite) => Promise<T>): Promise<T>;
     listSummaries(): Promise<ArchiveImageSummary[]>;
     getPreview(id: string): Promise<string | null>;
     list(): Promise<ArchiveImage[]>;
@@ -90,8 +97,21 @@ class LocalArchiveStore implements ArchiveStore {
         return record ? this.hydrate(record) : null;
     }
 
-    async save(input: SaveArchiveImageInput): Promise<ArchiveImage> {
-        const id = input.id ?? this.makeId();
+    // Hold one cross-tab lock through the snapshot, both stores and any rollback.
+    // The bound operations deliberately do not acquire a second lock.
+    async withImageWrite<T>(id: string, write: (image: ArchiveImageWrite) => Promise<T>): Promise<T> {
+        return await navigator.locks.request(`aura:archive:${id}`, () => write({
+            get: () => this.get(id),
+            save: input => this.saveImage(id, input),
+            remove: () => this.removeImage(id),
+        }));
+    }
+
+    save(input: SaveArchiveImageInput): Promise<ArchiveImage> {
+        return this.withImageWrite(input.id ?? this.makeId(), image => image.save(input));
+    }
+
+    private async saveImage(id: string, input: SaveArchiveImageInput): Promise<ArchiveImage> {
         const existing = await this.metadata.get(id);
         const timestamp = input.timestamp ?? existing?.timestamp ?? this.clock();
         const referenceIds = input.references?.map((_, index) => index) ?? [];
@@ -167,11 +187,15 @@ class LocalArchiveStore implements ArchiveStore {
         };
     }
 
-    async setFavorite(id: string, favorite: boolean): Promise<void> {
-        await this.metadata.setFavorite(id, favorite);
+    setFavorite(id: string, favorite: boolean): Promise<void> {
+        return this.withImageWrite(id, () => this.metadata.setFavorite(id, favorite));
     }
 
-    async remove(id: string): Promise<void> {
+    remove(id: string): Promise<void> {
+        return this.withImageWrite(id, image => image.remove());
+    }
+
+    private async removeImage(id: string): Promise<void> {
         const existing = await this.metadata.get(id);
         const previousLayerIds = getLayerAssetIds(existing?.layerStack);
         const snapshot = await captureArchiveAssetSnapshot(
