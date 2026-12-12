@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ArchiveImage, ArchiveLayerBlendMode, ArchiveShapeLayer, ArchiveSvgLayer } from '../db/types';
-import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
+import { draftRevision, loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
 import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
 import { fileToDataURL, readImageSize } from '../utils/file';
 import { hasSameLayerContent, prepareLayerContent } from './layerContent';
@@ -51,7 +51,11 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
     const hasPendingImports = useCallback(() => pendingImports.current > 0, []);
     const latestDraft = useRef<EditorDraft | null>(null);
     const sessionRevision = useRef(0);
+    // If autosave fails, cleanup must still target the last draft that reached storage.
+    const storedRevision = useRef<string | Promise<string>>('legacy');
+    const getStoredRevision = useCallback(() => storedRevision.current, []);
     const restoreDraft = useEffectEvent((persisted: EditorDraft | null) => {
+        storedRevision.current = draftRevision(persisted);
         const next = image && persisted ? repairEditorDraftForImage(persisted, image) : savedDraft;
         latestDraft.current = next;
         setHistory(next ? { past: [], present: next, future: [] } : null);
@@ -74,8 +78,14 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         return () => { cancelled = true; sessionRevision.current += 1; latestDraft.current = null; };
     }, [sessionKey]);
     const persistDraft = useCallback((next: EditorDraft) => {
-        void saveEditorDraft(sessionKey, next).then(() => setDraftError(null)).catch(() => {
+        const previous = storedRevision.current;
+        const revision = crypto.randomUUID();
+        storedRevision.current = saveEditorDraft(sessionKey, { ...next, draftRevision: revision }).then(() => {
+            setDraftError(null);
+            return revision;
+        }).catch(() => {
             setDraftError('Your draft could not be stored. Save to the archive before leaving this page.');
+            return previous;
         });
     }, [sessionKey]);
     const draft = history?.present ?? savedDraft;
@@ -338,6 +348,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         draftLoading,
         importing,
         hasPendingImports,
+        getStoredRevision,
         draftError: editError ?? draftError,
         draft,
         layerStack: draft?.layerStack ?? null,

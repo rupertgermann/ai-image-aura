@@ -27,6 +27,8 @@ import {
 import type { EditorSaveContext } from '../archive/saveArchiveImage';
 import { runLayerDecomposition } from './layerDecomposition';
 
+export type SaveEditorImage = (updatedUrl: string, context: EditorSaveContext, draftRevision: string) => void | Promise<void>;
+
 interface UseEditorControllerOptions {
     image: ArchiveImage | null;
     imageCredential: string | null;
@@ -34,7 +36,7 @@ interface UseEditorControllerOptions {
     effectTarget: EffectTarget;
     maskImage?: File | Blob | null;
     localReasoning?: LocalReasoningConfig | null;
-    onSave: (updatedUrl: string, context: EditorSaveContext) => void | Promise<void>;
+    onSave: SaveEditorImage;
 }
 
 export function useEditorController({
@@ -46,7 +48,7 @@ export function useEditorController({
     localReasoning,
     onSave,
 }: UseEditorControllerOptions) {
-    const { commitDraft, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image, effectTarget);
+    const { commitDraft, getStoredRevision, addLayerFiles: importLayerFiles, addReferenceFiles: importReferenceFiles, ...session } = useEditorSession(image, effectTarget);
     const { draft, draftLoading, adjustments, referenceImages, hasPendingImports, isCurrentDraft } = session;
     const [canvasContent, setCanvasContent] = useState<{ layerStack: ArchiveLayerStack; ready: boolean; error: string | null } | null>(null);
     const currentContent = canvasContent?.layerStack === draft?.layerStack ? canvasContent : null;
@@ -83,8 +85,11 @@ export function useEditorController({
         setSaving(true);
         setAiError(null);
         try {
-            const dataUrl = await renderLayerStackToDataUrl(draft.layerStack, draft.adjustments);
-            await onSave(dataUrl, buildEditorSaveContext({ isCopy, draft }));
+            const [dataUrl, revision] = await Promise.all([
+                renderLayerStackToDataUrl(draft.layerStack, draft.adjustments),
+                getStoredRevision(),
+            ]);
+            await onSave(dataUrl, buildEditorSaveContext({ isCopy, draft }), revision);
         } catch (err: unknown) {
             setAiError(err instanceof Error ? err.message : 'Failed to save image');
         } finally {
@@ -94,6 +99,7 @@ export function useEditorController({
     }, [
         draft,
         draftLoading,
+        getStoredRevision,
         hasPendingImports,
         isCurrentDraft,
         onSave,
