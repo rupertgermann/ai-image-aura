@@ -87,28 +87,43 @@ export interface NativeJobImage {
     generation_info?: string;
 }
 
-export async function runNativeImageJob({ serverUrl, route, body, fetchImpl, signal }: {
+export interface NativeJobControl {
+    signal?: AbortSignal;
+    onStart?: () => void;
+    onCancelled?: () => void;
+}
+
+export async function runNativeImageJob({ serverUrl, route, body, fetchImpl, signal, onStart, onCancelled }: NativeJobControl & {
     serverUrl: string;
     route: LocalImageModelRoute;
     body: object;
     fetchImpl: typeof fetch;
-    signal?: AbortSignal;
 }): Promise<NativeJobImage[]> {
     const prefix = route.routing === 'llama-swap' ? upstreamModelPrefix(route.id) : '';
     const api = `${serverUrl.replace(/\/+$/, '')}${prefix}/sdcpp/v1`;
-    const request = async (path: string, init?: RequestInit): Promise<unknown> => {
-        signal?.throwIfAborted();
-        const response = await fetchImpl(`${api}${path}`, { ...init, credentials: 'omit', redirect: 'error', signal })
-            .catch((error: unknown) => {
-                if (signal?.aborted) throw error;
-                throw new Error(`Could not reach the local image server at ${serverUrl}.`);
-            });
-        const result: unknown = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(readLocalImageError(result) ?? `Local image job failed with HTTP ${response.status}.`);
-        return result;
+    const timeout = new Error('The local image request timed out. The Local server did not confirm cancellation and may still be generating.');
+    const request = async (path: string, timeoutMs: number, init: RequestInit): Promise<unknown> => {
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(timeout), timeoutMs);
+        const requestSignal = init.signal ? AbortSignal.any([init.signal, deadline.signal]) : deadline.signal;
+        try {
+            const response = await fetchImpl(`${api}${path}`, {
+                ...init, credentials: 'omit', redirect: 'error', signal: requestSignal,
+            }).catch(() => null);
+            const result: unknown = await response?.json().catch(() => null);
+            requestSignal.throwIfAborted();
+            if (!response) throw new Error(`Could not reach the local image server at ${serverUrl}.`);
+            if (!response.ok) throw new Error(readLocalImageError(result) ?? `Local image job failed with HTTP ${response.status}.`);
+            return result;
+        } finally {
+            clearTimeout(timer);
+        }
     };
 
-    const queued = await request('/img_gen', {
+    signal?.throwIfAborted();
+    onStart?.();
+    // Keep the acknowledgement alive after Stop so a late job ID can still be cancelled.
+    const queued = await request('/img_gen', 120_000, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -120,7 +135,8 @@ export async function runNativeImageJob({ serverUrl, route, body, fetchImpl, sig
     const jobPath = `/jobs/${encodeURIComponent(queued.id)}`;
     try {
         for (;;) {
-            const job = await request(jobPath);
+            signal?.throwIfAborted();
+            const job = await request(jobPath, 30_000, { signal });
             const status = isRecord(job) ? job.status : null;
             if (isRecord(job) && status === 'completed') return readJobImages(job.result);
             if (isRecord(job) && (status === 'failed' || status === 'cancelled')) {
@@ -130,8 +146,12 @@ export async function runNativeImageJob({ serverUrl, route, body, fetchImpl, sig
             await waitForNextPoll(signal);
         }
     } catch (error) {
-        if (signal?.aborted) {
-            void fetchImpl(`${api}${jobPath}/cancel`, { method: 'POST', credentials: 'omit', redirect: 'error' }).catch(() => null);
+        if (signal?.aborted || error === timeout) {
+            const confirmation = await request(`${jobPath}/cancel`, 5_000, { method: 'POST' }).catch(() => null);
+            if (isRecord(confirmation) && confirmation.status === 'cancelled') {
+                if (signal?.aborted) onCancelled?.();
+                else throw new Error('The local image request timed out. The Local server cancelled the job.');
+            }
         }
         throw error;
     }

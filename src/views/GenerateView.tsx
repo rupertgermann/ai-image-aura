@@ -200,6 +200,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         translateGoal,
         updateDraft,
         generate,
+        stopGeneration,
+        generationNotice,
         runAutopilot,
         cancelAutopilot,
         save,
@@ -734,6 +736,9 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             {loading ? 'Generating…' : Number(activeModelControls.batchSize) > 1 ? `Generate ${activeModelControls.batchSize} images` : 'Generate image'}
                         </button>
                     )}
+
+                    {stopGeneration && <button className="btn-ghost" onClick={stopGeneration}>Stop generation</button>}
+                    {generationNotice && <div role="status" className="info-message">{generationNotice}</div>}
 
                     {currentBatchResults.length > 0 && !loading && <button className="btn-text-link jump-to-results" onClick={() => previewRef.current?.scrollIntoView({ block: 'start' })}>View {successfulBatchResults.length === 1 ? 'result' : 'results'} ↓</button>}
 
