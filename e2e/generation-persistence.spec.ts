@@ -202,3 +202,50 @@ test('Archive transfers protect a partially saved batch through reload, download
     await expect(page.getByAltText(/^Generated result/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(0);
 });
+
+test('Generate keeps the draft usable at storage quota and resumes saving after space is freed', async ({ page }, testInfo) => {
+    await page.route('https://api.openai.com/v1/images/generations', route => route.fulfill({
+        json: { data: [{ b64_json: squares.split(',')[1] }] },
+    }));
+    await page.reload();
+    const prompt = page.getByLabel('Prompt', { exact: true });
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await prompt.fill('Four squares');
+    await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+    await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
+
+    await page.evaluate(() => {
+        // Leave fewer than 16 characters available without assuming an exact quota.
+        let used = 0;
+        for (let size = 8 * 1024 * 1024; size >= 16; size /= 2) {
+            try {
+                localStorage.setItem('test-filler', 'x'.repeat(used + size));
+                used += size;
+            } catch (error) {
+                if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error;
+            }
+        }
+    });
+    const edit = 'Four squares on a pale blue background';
+    await prompt.fill(edit);
+    const warning = page.getByRole('alert').filter({ hasText: /draft.*reload/i });
+    await expect(warning).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('draft-quota-warning.png') });
+    await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Open image: Four squares', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Image details' }).locator('.modal-image')).toHaveJSProperty('naturalWidth', 128);
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await expect(prompt).toHaveValue(edit);
+    await expect(warning).toBeVisible();
+
+    await page.evaluate(() => localStorage.removeItem('test-filler'));
+    const recovered = edit + ' with a gold border';
+    await prompt.fill(recovered);
+    await expect(warning).toBeHidden();
+    await page.reload();
+    await expect(prompt).toHaveValue(recovered);
+    await expect(warning).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('draft-recovered.png') });
+});
