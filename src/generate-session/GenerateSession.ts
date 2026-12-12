@@ -283,33 +283,18 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
         }
 
         await this.blobStorage.save(GENERATE_CURRENT_BATCH_KEY, JSON.stringify(snapshot));
-        const firstSuccessfulResult = getFirstSuccessfulResultSlot(snapshot.results);
-
-        if (firstSuccessfulResult) {
-            await this.blobStorage.save(GENERATE_CURRENT_RESULT_KEY, firstSuccessfulResult.imageUrl);
-            if (Array.isArray(snapshot.references)) {
-                await this.blobStorage.save(GENERATE_CURRENT_RESULT_REFERENCES_KEY, JSON.stringify(snapshot.references));
-                return;
-            }
-
-            await this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY);
-            return;
-        }
-
-        await Promise.all([
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY),
-        ]);
+        await this.clearLegacyResult();
     }
 
     async clearCurrentResult(): Promise<void> {
-        const removals = await Promise.allSettled([
-            this.blobStorage.remove(GENERATE_CURRENT_BATCH_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY),
-        ]);
-        const failure = removals.find((result) => result.status === 'rejected');
-        if (failure) throw failure.reason;
+        // Keep the batch authoritative until its legacy fallback is gone.
+        await this.clearLegacyResult();
+        await this.blobStorage.remove(GENERATE_CURRENT_BATCH_KEY);
+    }
+
+    private async clearLegacyResult(): Promise<void> {
+        await this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY);
+        await this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY);
     }
 
     async consumeTransferredReferences(): Promise<string[]> {
@@ -641,12 +626,6 @@ function sanitizeGenerateLineageSource(value: unknown): GenerateLineageSource | 
         archiveImageId: record.archiveImageId,
         stepId: typeof record.stepId === 'string' ? record.stepId : null,
     };
-}
-
-function getFirstSuccessfulResultSlot(results: GenerateResultSlot[]) {
-    return results.find((result): result is Extract<GenerateResultSlot, { status: 'success' }> =>
-        result.status === 'success',
-    ) ?? null;
 }
 
 function coerceSlotIndex(value: unknown): number | null {
