@@ -1,3 +1,4 @@
+import { mergeApiCostLedgers } from '../costs/apiCost';
 import type { ApiCostLedger, ArchiveLayerStack } from '../db/types';
 import { getImageModelReferenceLimitMessage } from '../image-models/ImageModelControls';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
@@ -10,7 +11,6 @@ import {
     planAiTransformTarget,
     DEFAULT_ADJUSTMENTS,
     type AiTransformTargetPlan,
-    type AiTransformSaveProvenance,
     type EditorAdjustments,
     type EditorDraft,
     type LayerBounds,
@@ -97,48 +97,42 @@ export function applyAiTransformResultToDraft(
         draft.layerStack, targetPlan.targetLayerIds, resultUrl, makeId, targetPlan.targetBounds,
         provenanceInput?.transformMask ? 'overlay' : 'replace',
     );
-    const resultLayer = result.layerStack.layers.find((layer) => layer.id === result.layerId);
-    const resultLayerName = resultLayer?.name ?? null;
 
     return {
         ...draft,
         layerStack: result.layerStack,
         selectedLayerIds: [result.layerId],
         primarySelectedLayerId: result.layerId,
-        aiTransformProvenance: provenanceInput
-            ? {
+        pendingAiTransforms: provenanceInput
+            ? [...(draft.pendingAiTransforms ?? []), {
                 aiEditPrompt: provenanceInput.prompt,
                 aiEditModel: provenanceInput.model,
                 ...(provenanceInput.costLedger ? { costLedger: provenanceInput.costLedger } : {}),
                 ...(provenanceInput.transformMask ? { transformMask: provenanceInput.transformMask } : {}),
                 ...(provenanceInput.localRun ? { localRun: provenanceInput.localRun } : {}),
                 ...(provenanceInput.localRunInputs ? { localRunInputs: provenanceInput.localRunInputs } : {}),
-                targetMode: targetPlan.metadata.targetMode,
-                targetLayerCount: targetPlan.metadata.targetLayerCount,
-                targetIncludesBaseLayer: targetPlan.metadata.targetIncludesBaseLayer,
-                aiResultLayerId: result.layerId,
-                aiResultLayerName: resultLayerName,
-            }
-            : undefined,
+                ...targetPlan.metadata,
+                resultLayerIds: [result.layerId],
+            }]
+            : draft.pendingAiTransforms,
     };
 }
 
-export function getAiTransformSaveProvenance(
-    draft: EditorDraft,
-): AiTransformSaveProvenance | null {
-    const provenance = draft.aiTransformProvenance;
-    if (!provenance) {
-        return null;
-    }
+export function getAiTransformSaveProvenance(draft: EditorDraft) {
+    const results = new Map(draft.layerStack.layers
+        .filter((layer) => layer.kind === 'ai-result')
+        .map((layer) => [layer.id, layer]));
+    const retained = draft.pendingAiTransforms?.flatMap((edit) => {
+        const layer = edit.resultLayerIds.map((id) => results.get(id)).find((candidate) => candidate !== undefined);
+        return layer ? [{ ...edit, aiResultLayerId: layer.id, aiResultLayerName: layer.name }] : [];
+    }) ?? [];
+    const latest = retained.at(-1);
+    if (!latest) return null;
 
-    const resultLayer = draft.layerStack.layers.find((layer) => layer.id === provenance.aiResultLayerId);
-    if (!resultLayer || resultLayer.kind !== 'ai-result') {
-        return null;
-    }
-
+    // One lineage step describes the latest retained edit but accounts for every retained request.
     return {
-        ...provenance,
-        aiResultLayerName: resultLayer.name,
+        ...latest,
+        costLedger: mergeApiCostLedgers(...retained.map((edit) => edit.costLedger)),
     };
 }
 

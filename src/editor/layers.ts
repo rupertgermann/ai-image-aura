@@ -35,11 +35,10 @@ export function hasAdjustments(adjustments: EditorAdjustments | undefined): bool
         || adjustments.filter !== DEFAULT_ADJUSTMENTS.filter);
 }
 
-export interface AiTransformSaveProvenance extends AiTransformTargetMetadata {
+export interface DraftAiTransform extends AiTransformTargetMetadata {
     aiEditPrompt: string;
     aiEditModel: ImageModelSlug;
-    aiResultLayerId: string;
-    aiResultLayerName: string | null;
+    resultLayerIds: string[];
     costLedger?: ApiCostLedger;
     transformMask?: EditorLineageTransformMaskAsset | null;
     localRun?: LocalImageRun;
@@ -52,7 +51,8 @@ export interface EditorDraft {
     references: string[];
     selectedLayerIds: string[];
     primarySelectedLayerId: string | null;
-    aiTransformProvenance?: AiTransformSaveProvenance;
+    // Pending transforms in request order. Saved layers already contribute through the source image.
+    pendingAiTransforms?: DraftAiTransform[];
 }
 
 export interface LayerHistoryState {
@@ -428,9 +428,9 @@ export function duplicateLayers(
     layerStack: ArchiveLayerStack,
     layerIds: string[],
     makeId: () => string,
-): { layerStack: ArchiveLayerStack; duplicatedIds: string[] } {
+) {
     const ids = new Set(layerIds);
-    const duplicatedIds: string[] = [];
+    const copyIds = new Map<string, string>();
     const layers = layerStack.layers.flatMap((layer) => {
         if (layer.kind === 'base' || !ids.has(layer.id)) {
             return [layer];
@@ -443,11 +443,11 @@ export function duplicateLayers(
             x: layer.x + 24,
             y: layer.y + 24,
         };
-        duplicatedIds.push(duplicatedLayer.id);
+        copyIds.set(layer.id, duplicatedLayer.id);
         return [layer, duplicatedLayer];
     });
 
-    return { layerStack: { ...layerStack, layers }, duplicatedIds };
+    return { layerStack: { ...layerStack, layers }, duplicatedIds: [...copyIds.values()], copyIds };
 }
 
 export interface LayerBounds {
