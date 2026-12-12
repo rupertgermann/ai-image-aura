@@ -34,3 +34,16 @@ export const dataURLtoFile = (dataurl: string, filename: string): File => {
     }
     return new File([u8arr], filename, { type: mime });
 };
+
+export function readImageSize(source: string): Promise<{ width: number; height: number } | undefined> {
+    if (typeof Image === 'undefined') return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve({
+            width: image.naturalWidth || image.width,
+            height: image.naturalHeight || image.height,
+        });
+        image.onerror = () => resolve(undefined);
+        image.src = source;
+    });
+}
