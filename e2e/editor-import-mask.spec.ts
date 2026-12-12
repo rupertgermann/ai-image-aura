@@ -611,3 +611,43 @@ test('Load in Editor rejects a historical mask with different dimensions and doe
     expect(coverage).toBe(false);
     await page.screenshot({ path: testInfo.outputPath('replay-mask-dimension-rejection.png'), fullPage: true });
 });
+
+test('manifest-only replay requires a choice before editing without the missing mask', async ({ page }, testInfo) => {
+    const source = await seedEditor(page);
+    const archive = { version: 1, images: [{ id: imageId, prompt, quality: 'medium', aspectRatio: '128x128',
+        background: 'auto', timestamp: '2026-10-24', references: [] }] };
+    const lineage = { version: 1, steps: [{ id: 'paint', archiveImageId: imageId, stepType: 'ai-edit',
+        timestamp: '2026-10-24', parentStepId: null, metadata: { editPrompt: 'Paint only my selection', model: OPENAI_IMAGE_MODEL,
+            transformMaskAsset: { assetId: 'paint:transform-mask', fileName: 'aura-paint-transform-mask.png', mimeType: 'image/png' },
+        } }] };
+    await page.route('/archive.json', (route) => route.fulfill({ json: archive }));
+    await page.route('/lineage.json', (route) => route.fulfill({ json: lineage }));
+    const requests: { prompt: FormDataEntryValue | null; masked: boolean }[] = [];
+    await page.route('https://api.openai.com/v1/images/edits', async (route) => {
+        const request = route.request();
+        const form = await new Response(new Uint8Array(request.postDataBuffer() ?? []), {
+            headers: { 'content-type': request.headers()['content-type'] },
+        }).formData();
+        requests.push({ prompt: form.get('prompt'), masked: form.has('mask') });
+        await route.fulfill({ json: { data: [{ b64_json: source.split(',')[1] }] } });
+    });
+    await page.goto('/?archiveManifest=/archive.json&lineageManifest=/lineage.json');
+    await page.waitForURL(/\/$/);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Archive' }).click();
+    await button(`Open image: ${prompt}`).click();
+    await button('Load in Editor').click();
+    await expect(page.getByLabel('AI transformation prompt')).toHaveValue('Paint only my selection');
+    await expect(page.getByRole('status').filter({ hasText: 'The saved mask is missing' })).toBeVisible();
+    await expect(button('Transform with AI')).toBeDisabled();
+    await page.screenshot({ path: testInfo.outputPath('missing-mask.png'), fullPage: true });
+    await button('Mask').click();
+    await button('Close mask editor').click();
+    await expect(button('Transform with AI')).toBeDisabled();
+    expect(requests).toEqual([]);
+    await button('Continue without mask').click();
+    await button('Transform with AI').click();
+    await expect(page.getByLabel('AI result name')).toBeVisible();
+    expect(requests).toEqual([{ prompt: expect.stringContaining('Paint only my selection'), masked: false }]);
+    await writeFile(testInfo.outputPath('explicit-unmasked-edit.json'), JSON.stringify(requests, null, 2));
+});
