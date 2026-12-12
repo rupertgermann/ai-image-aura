@@ -638,9 +638,10 @@ test('manifest-only replay requires a choice before editing without the missing 
     await button(`Open image: ${prompt}`).click();
     await button('Load in Editor').click();
     await expect(page.getByLabel('AI transformation prompt')).toHaveValue('Paint only my selection');
-    await expect(page.getByRole('status').filter({ hasText: 'The saved mask is missing' })).toBeVisible();
     await expect(button('Transform with AI')).toBeDisabled();
-    await page.screenshot({ path: testInfo.outputPath('missing-mask.png'), fullPage: true });
+    await page.locator('.ai-edit-section').scrollIntoViewIfNeeded();
+    await expect(page.getByRole('status').filter({ hasText: 'The saved mask is missing' })).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath('missing-mask.png'), animations: 'disabled' });
     await button('Mask').click();
     await button('Close mask editor').click();
     await expect(button('Transform with AI')).toBeDisabled();

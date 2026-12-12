@@ -226,9 +226,10 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
                 await button('Load in Editor').click();
                 await expect(restored.getByLabel('AI transformation prompt')).toHaveValue(prompt);
                 if (label === 'missing') {
-                    await expect(restored.getByRole('status').filter({ hasText: 'The saved mask is missing' })).toBeVisible();
                     await expect(button('Transform with AI')).toBeDisabled();
-                    await restored.screenshot({ path: testInfo.outputPath('zip-missing-mask.png'), fullPage: true });
+                    await restored.locator('.ai-edit-section').scrollIntoViewIfNeeded();
+                    await expect(restored.getByRole('status').filter({ hasText: 'The saved mask is missing' })).toBeInViewport();
+                    await restored.screenshot({ path: testInfo.outputPath('zip-missing-mask.png'), animations: 'disabled' });
                     await button('Mask').click();
                     const paint = restored.getByRole('dialog', { name: 'Transform mask' }).locator('canvas');
                     await expect(paint).toHaveJSProperty('width', geometry.width);
