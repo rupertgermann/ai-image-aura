@@ -255,7 +255,7 @@ describe('local image workflow', () => {
             status: 'connected',
             modelIds: ['qwen-image-2.1', 'another-local-model'],
         });
-        expect(connected).toHaveBeenCalledWith(`${SERVER_URL}/v1/models`);
+        expect(connected.mock.calls[0][0]).toBe(`${SERVER_URL}/v1/models`);
 
         expect(await testLocalServerConnection(SERVER_URL, vi.fn<typeof fetch>(async () => new Response('', { status: 503 })))).toEqual({
             status: 'http-error',

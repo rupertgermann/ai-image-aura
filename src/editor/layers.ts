@@ -12,7 +12,7 @@ import {
     type ImageAdjustments,
 } from '../db/types';
 import type { EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
-import type { ImageModelSlug } from '../utils/openaiModels';
+import type { StoredImageModelSlug } from '../utils/openaiModels';
 import type { LocalImageRun } from '../local-images/LocalImageRun';
 import type { EditorLocalRunInputs } from '../lineage/localRunInputs';
 import { measureTextLayer, validateLayerContentSize } from './layerContent';
@@ -35,11 +35,10 @@ export function hasAdjustments(adjustments: EditorAdjustments | undefined): bool
         || adjustments.filter !== DEFAULT_ADJUSTMENTS.filter);
 }
 
-export interface AiTransformSaveProvenance extends AiTransformTargetMetadata {
+export interface DraftAiTransform extends AiTransformTargetMetadata {
     aiEditPrompt: string;
-    aiEditModel: ImageModelSlug;
-    aiResultLayerId: string;
-    aiResultLayerName: string | null;
+    aiEditModel: StoredImageModelSlug;
+    resultLayerIds: string[];
     costLedger?: ApiCostLedger;
     transformMask?: EditorLineageTransformMaskAsset | null;
     localRun?: LocalImageRun;
@@ -52,7 +51,8 @@ export interface EditorDraft {
     references: string[];
     selectedLayerIds: string[];
     primarySelectedLayerId: string | null;
-    aiTransformProvenance?: AiTransformSaveProvenance;
+    // Pending transforms in request order. Saved layers already contribute through the source image.
+    pendingAiTransforms?: DraftAiTransform[];
 }
 
 export interface LayerHistoryState {
@@ -125,9 +125,12 @@ export function createEditorDraft(image: ArchiveImage): EditorDraft {
 }
 
 export function repairEditorDraftForImage(draft: EditorDraft, image: ArchiveImage): EditorDraft {
+    // Another tab may have saved a transform while this draft kept newer adjustments.
+    const savedResults = new Set(image.layerStack?.layers.filter(layer => layer.kind === 'ai-result').map(layer => layer.id));
     return {
         ...draft,
         layerStack: repairLayerStackDimensions(normalizeLayerStack(draft.layerStack), image),
+        pendingAiTransforms: draft.pendingAiTransforms?.filter(edit => !edit.resultLayerIds.some(id => savedResults.has(id))),
     };
 }
 
@@ -428,9 +431,9 @@ export function duplicateLayers(
     layerStack: ArchiveLayerStack,
     layerIds: string[],
     makeId: () => string,
-): { layerStack: ArchiveLayerStack; duplicatedIds: string[] } {
+) {
     const ids = new Set(layerIds);
-    const duplicatedIds: string[] = [];
+    const copyIds = new Map<string, string>();
     const layers = layerStack.layers.flatMap((layer) => {
         if (layer.kind === 'base' || !ids.has(layer.id)) {
             return [layer];
@@ -443,11 +446,11 @@ export function duplicateLayers(
             x: layer.x + 24,
             y: layer.y + 24,
         };
-        duplicatedIds.push(duplicatedLayer.id);
+        copyIds.set(layer.id, duplicatedLayer.id);
         return [layer, duplicatedLayer];
     });
 
-    return { layerStack: { ...layerStack, layers }, duplicatedIds };
+    return { layerStack: { ...layerStack, layers }, duplicatedIds: [...copyIds.values()], copyIds };
 }
 
 export interface LayerBounds {

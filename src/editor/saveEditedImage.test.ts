@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { testArchiveWriter } from '../archive/testArchiveWriter';
+import { describe, expect, it } from 'vitest';
 import type { ApiCostKind, ApiCostLedger, ArchiveImage } from '../db/types';
 import { createLineageStore, type LineageMetadataPort, type LineageStep } from '../lineage/LineageStore';
 import { saveArchiveImage, type EditorSaveContext } from '../archive/saveArchiveImage';
@@ -32,7 +33,7 @@ class InMemoryLineageMetadataPort implements LineageMetadataPort {
 describe('saveArchiveImage edit', () => {
     it.each([false, true])('reopens saved adjustments only for editable layer stacks (copy: %s)', async (isCopy) => {
         const context = { ...createSaveContext(), isCopy };
-        const deps = { archive: { get: async () => null, save: vi.fn(async (image: ArchiveImage) => image), remove: vi.fn() }, lineage: createStore() };
+        const deps = { archive: testArchiveWriter({ get: async () => isCopy ? null : createArchiveImage() }), lineage: createStore() };
         const flat = await saveArchiveImage({ kind: 'edit', sourceImage: createArchiveImage(), updatedUrl: 'data:image/png;base64,flattened', context: context }, deps);
         expect(createEditorDraft(flat).adjustments.brightness).toBe(100);
         expect(createEditorDraft(flat).layerStack.layers[0]).toMatchObject({ kind: 'base', assetUrl: flat.url });
@@ -50,7 +51,7 @@ describe('saveArchiveImage edit', () => {
             ...createSaveContext(),
             isCopy: true,
             aiEditPrompt: 'add a moonlit skyline',
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T12:00:00.000Z', makeId: () => 'branch-image' });
+        } }, { archive: testArchiveWriter(), lineage: lineage, clock: () => '2026-04-04T12:00:00.000Z', makeId: () => 'branch-image' });
 
         await expect(lineage.getByArchiveImageId(savedImage.id)).resolves.toEqual([
             expect.objectContaining({
@@ -109,7 +110,7 @@ describe('saveArchiveImage edit', () => {
                 isCopy: true,
                 aiEditPrompt: 'add a moonlit skyline',
                 costLedger: editCostLedger,
-            } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T12:00:00.000Z', makeId: () => 'costed-edit-copy' });
+            } }, { archive: testArchiveWriter(), lineage: lineage, clock: () => '2026-04-04T12:00:00.000Z', makeId: () => 'costed-edit-copy' });
 
         expect(savedImage.costLedger?.items.map((item) => [item.id, item.amountUsd])).toEqual([
             ['image-generation', 0.05],
@@ -127,7 +128,7 @@ describe('saveArchiveImage edit', () => {
             ...createSaveContext(),
             isCopy: true,
             aiEditPrompt: null,
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T12:30:00.000Z', makeId: () => 'manual-branch' });
+        } }, { archive: testArchiveWriter(), lineage: lineage, clock: () => '2026-04-04T12:30:00.000Z', makeId: () => 'manual-branch' });
 
         await expect(lineage.getByArchiveImageId('manual-branch')).resolves.toEqual([
             expect.objectContaining({
@@ -169,7 +170,7 @@ describe('saveArchiveImage edit', () => {
             ...createSaveContext(),
             isCopy: false,
             aiEditPrompt: null,
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T13:00:00.000Z' });
+        } }, { archive: testArchiveWriter({ get: async () => createArchiveImage() }), lineage: lineage, clock: () => '2026-04-04T13:00:00.000Z' });
 
         await expect(lineage.getByArchiveImageId('source-image')).resolves.toEqual([
             expect.objectContaining({ id: 'step-1', stepType: 'generation' }),
@@ -214,7 +215,7 @@ describe('saveArchiveImage edit', () => {
             isCopy: false,
             aiEditPrompt: 'make the nebula denser',
             aiEditModel: QWEN_IMAGE_2_1_IMAGE_MODEL,
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T13:30:00.000Z' });
+        } }, { archive: testArchiveWriter({ get: async () => createArchiveImage() }), lineage: lineage, clock: () => '2026-04-04T13:30:00.000Z' });
 
         const steps = await lineage.getByArchiveImageId('source-image');
         expect(savedImage).toMatchObject({
@@ -249,7 +250,7 @@ describe('saveArchiveImage edit', () => {
                 dataUrl: 'data:image/png;base64,bWFzaw==',
                 mimeType: 'image/png',
             },
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, makeId: () => 'masked-copy' });
+        } }, { archive: testArchiveWriter(), lineage: lineage, makeId: () => 'masked-copy' });
 
         const steps = await lineage.getByArchiveImageId(savedImage.id);
         expect(steps.at(-1)?.metadata).toEqual(expect.objectContaining({
@@ -284,7 +285,7 @@ describe('saveArchiveImage edit', () => {
             targetIncludesBaseLayer: false,
             aiResultLayerId: 'ai-layer',
             aiResultLayerName: 'AI result',
-        } }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, makeId: () => 'layered-copy' });
+        } }, { archive: testArchiveWriter(), lineage: lineage, makeId: () => 'layered-copy' });
 
         expect(savedImage.layerStack?.layers.map((layer) => layer.id)).toEqual(['base', 'upload', 'ai-layer']);
         const steps = await lineage.getByArchiveImageId('layered-copy');
@@ -321,7 +322,7 @@ describe('saveArchiveImage edit', () => {
         await saveArchiveImage({ kind: 'edit', sourceImage: createArchiveImage(), updatedUrl: 'data:image/png;base64,forked-overwrite', context: {
             ...createSaveContext(),
             isCopy: false,
-        }, parentStepId: 'step-1' }, { archive: { get: async () => null, save: vi.fn(async (image) => image), remove: vi.fn() }, lineage: lineage, clock: () => '2026-04-04T14:00:00.000Z' });
+        }, parentStepId: 'step-1' }, { archive: testArchiveWriter({ get: async () => createArchiveImage() }), lineage: lineage, clock: () => '2026-04-04T14:00:00.000Z' });
 
         const steps = await lineage.getByArchiveImageId('source-image');
         expect(steps.at(-1)).toEqual(expect.objectContaining({
@@ -340,9 +341,7 @@ describe('saveArchiveImage edit', () => {
             ...createSaveContext(),
             isCopy: true,
             aiEditPrompt: 'make it cinematic',
-        } }, { archive: { get: async () => null, save: vi.fn(async () => {
-                throw error;
-            }), remove: vi.fn() }, lineage: lineage, makeId: () => 'failed-copy' })).rejects.toThrow(error);
+        } }, { archive: testArchiveWriter({ save: async () => { throw error; } }), lineage: lineage, makeId: () => 'failed-copy' })).rejects.toThrow(error);
 
         await expect(lineage.getByArchiveImageId('source-image')).resolves.toEqual(sourceSteps);
         await expect(lineage.getByArchiveImageId('failed-copy')).resolves.toEqual([]);

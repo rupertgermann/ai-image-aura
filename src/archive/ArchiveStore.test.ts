@@ -1,3 +1,4 @@
+import { testArchiveWriter } from './testArchiveWriter';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { createArchiveStore } from './ArchiveStore';
@@ -16,6 +17,10 @@ class InMemoryArchiveMetadataPort {
 
     async list() {
         return Array.from(this.records.values());
+    }
+
+    async listSummaries() {
+        return Array.from(this.records.values(), (record) => ({ ...record, inline: record.storedUrl.startsWith('data:') }));
     }
 
     async get(id: string) {
@@ -117,7 +122,7 @@ describe('archive and lineage completion', () => {
         const image = await store.save(createImageInput({ id: 'source' }));
         const lineageError = new Error('Lineage unavailable');
         const rollbackError = new Error('Rollback unavailable');
-        const archive = { get: async () => null, save: async () => image, remove: vi.fn(async () => { throw rollbackError; }) };
+        const archive = testArchiveWriter({ save: async () => image, remove: async () => { throw rollbackError; } });
         await expect(saveArchiveImage({ kind: 'generation', image, source: null, runDraft: null }, {
             archive,
             lineage: { getByArchiveImageId: async () => [], save: async () => { throw lineageError; } },

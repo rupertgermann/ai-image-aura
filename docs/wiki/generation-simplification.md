@@ -30,3 +30,5 @@ On 2026-11-09, at `rupertgermann/ai-image-aura@d5be3c1097aa6510f1864f29bd535bfd4
 On 2026-11-09, final verification and the coordinator's architectural, standards and spec reviews reported no blockers for `rupertgermann/ai-image-aura@d5be3c1097aa6510f1864f29bd535bfd46cd6539`. The [final evidence](generation-verification.md#final-integration-evidence) supersedes the earlier combined-verification-pending status, within its mocked-provider and inspection limits. Publication remained a separate action; these entries make no push, PR or merge claim.
 
 Related: [verification evidence and isolated environments](generation-verification.md), [OpenAI lineage batch-size limitation](generation-lineage-batch-size.md).
+
+On 2026-12-12, `rupertgermann/ai-image-aura@44c4fe3` superseded the duplicate result writes retained through #179. The [Archive audit](archive-replay-audit.md#focused-verification-on-2026-12-12) records the storage comparison and legacy replay checks.

@@ -1,5 +1,5 @@
 import { SQLocal } from 'sqlocal';
-import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
+import type { ArchiveImage, ArchiveImageSummary, ArchiveLayerStack } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
 import { OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
@@ -7,13 +7,25 @@ import { createDurableLayerStackMetadata } from './ArchiveAssets';
 import { parseStoredLayerStack } from './ArchiveLayerMetadata';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 
-type ArchiveImageRow = ArchiveImage & {
+type ArchiveImageRow = Omit<ArchiveImage, 'favorite' | 'references' | 'layerStack' | 'actualParameters' | 'costLedger'> & {
     favorite?: number | null;
-    ref_ids?: string;
-    layer_stack?: string;
+    ref_ids?: string | null;
+    layer_stack?: string | null;
     actual_parameters?: string | null;
     cost_ledger?: string | null;
+    recovery_placeholder: number;
 };
+
+// The orphan scan and manifest recovery can race. Only upgrade a placeholder that
+// is still untouched at write time, keeping any explicit favorite choice.
+const upgradePlaceholder = `ON CONFLICT(id) DO UPDATE SET
+    url = excluded.url, prompt = excluded.prompt, quality = excluded.quality, aspectRatio = excluded.aspectRatio,
+    background = excluded.background, timestamp = excluded.timestamp, model = excluded.model,
+    width = excluded.width, height = excluded.height, favorite = COALESCE(images.favorite, excluded.favorite),
+    ref_ids = excluded.ref_ids, style = excluded.style, lighting = excluded.lighting, palette = excluded.palette,
+    layer_stack = excluded.layer_stack, actual_parameters = excluded.actual_parameters, cost_ledger = excluded.cost_ledger,
+    recovery_placeholder = 0
+    WHERE images.recovery_placeholder = 1`;
 
 export class SQLiteArchiveMetadataPort {
     private sql: SQLocal;
@@ -61,6 +73,7 @@ export class SQLiteArchiveMetadataPort {
         await this.sql.sql`ALTER TABLE images ADD COLUMN favorite INTEGER`.catch(() => null);
         await this.sql.sql`ALTER TABLE images ADD COLUMN actual_parameters TEXT`.catch(() => null);
         await this.sql.sql`ALTER TABLE images ADD COLUMN cost_ledger TEXT`.catch(() => null);
+        await this.sql.sql`ALTER TABLE images ADD COLUMN recovery_placeholder INTEGER NOT NULL DEFAULT 0`.catch(() => null);
     }
 
     async save(record: ArchiveMetadataRecord): Promise<void> {
@@ -71,11 +84,19 @@ export class SQLiteArchiveMetadataPort {
         await this.write(record, 'IGNORE');
     }
 
-    private async write(record: ArchiveMetadataRecord, conflict: 'REPLACE' | 'IGNORE'): Promise<void> {
+    async recover(record: ArchiveMetadataRecord): Promise<boolean> {
+        return this.write(record, 'RECOVER');
+    }
+
+    private async write(record: ArchiveMetadataRecord, conflict: 'REPLACE' | 'IGNORE' | 'RECOVER'): Promise<boolean> {
         await this.init();
-        await this.sql.sql(
-            `INSERT OR ${conflict} INTO images (id, url, prompt, quality, aspectRatio, background, timestamp, model, width, height, favorite, ref_ids, style, lighting, palette, layer_stack, actual_parameters, cost_ledger)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        const insert = conflict === 'RECOVER' ? 'INSERT' : `INSERT OR ${conflict}`;
+        const rows = await this.sql.sql(
+            `${insert} INTO images (id, url, prompt, quality, aspectRatio, background, timestamp, model, width, height,
+                 favorite, ref_ids, style, lighting, palette, layer_stack, actual_parameters, cost_ledger, recovery_placeholder)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ${conflict === 'RECOVER' ? upgradePlaceholder : ''}
+             RETURNING id`,
             record.id,
             record.storedUrl,
             record.prompt,
@@ -94,70 +115,38 @@ export class SQLiteArchiveMetadataPort {
             record.layerStack ? JSON.stringify(createDurableLayerStackMetadata(record.layerStack)) : null,
             record.actualParameters ? JSON.stringify(record.actualParameters) : null,
             record.costLedger ? JSON.stringify(record.costLedger) : null,
+            record.recoveryPlaceholder ? 1 : 0,
         );
+        return rows.length > 0;
     }
 
     async list(): Promise<ArchiveMetadataRecord[]> {
         await this.init();
-        const result = await this.sql.sql`SELECT * FROM images ORDER BY timestamp DESC`;
-        const images = result as ArchiveImageRow[];
-
-        return images.map((image) => ({
-            id: image.id,
-            storedUrl: image.url,
-            prompt: image.prompt,
-            quality: image.quality,
-            aspectRatio: image.aspectRatio,
-            background: image.background,
-            timestamp: image.timestamp,
-            model: image.model,
-            width: optionalNumber(image.width),
-            height: optionalNumber(image.height),
-            favorite: parseFavorite(image.favorite),
-            style: image.style,
-            lighting: image.lighting,
-            palette: image.palette,
-            actualParameters: parseActualParameters(image.actual_parameters),
-            costLedger: parseCostLedger(image.cost_ledger),
-            referenceIds: parseReferenceIds(image.ref_ids),
-            layerStack: parseLayerStack(image.layer_stack),
-        }));
+        const rows = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images ORDER BY timestamp DESC`;
+        return rows.map(toArchiveMetadataRecord);
     }
 
     async get(id: string): Promise<ArchiveMetadataRecord | null> {
         await this.init();
-        const result = await this.sql.sql`SELECT * FROM images WHERE id = ${id}`;
-        const row = (result as ArchiveImageRow[])[0];
+        const [row] = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images WHERE id = ${id}`;
+        return row ? toArchiveMetadataRecord(row) : null;
+    }
 
-        if (!row) {
-            return null;
-        }
-
-        return {
-            id: row.id,
-            storedUrl: row.url,
-            prompt: row.prompt,
-            quality: row.quality,
-            aspectRatio: row.aspectRatio,
-            background: row.background,
-            timestamp: row.timestamp,
-            model: row.model,
-            width: optionalNumber(row.width),
-            height: optionalNumber(row.height),
-            favorite: parseFavorite(row.favorite),
-            style: row.style,
-            lighting: row.lighting,
-            palette: row.palette,
-            actualParameters: parseActualParameters(row.actual_parameters),
-            costLedger: parseCostLedger(row.cost_ledger),
-            referenceIds: parseReferenceIds(row.ref_ids),
-            layerStack: parseLayerStack(row.layer_stack),
-        };
+    async listSummaries() {
+        await this.init();
+        const rows = await this.sql.sql<ArchiveSummaryRow & { has_inline_image: number }>`
+            SELECT id, prompt, quality, timestamp, favorite, cost_ledger, substr(url, 1, 5) = 'data:' AS has_inline_image
+            FROM images ORDER BY timestamp DESC
+        `;
+        return rows.map((row) => ({
+            ...toArchiveSummary(row),
+            inline: row.has_inline_image === 1,
+        }));
     }
 
     async setFavorite(id: string, favorite: boolean): Promise<void> {
         await this.init();
-        const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : null} WHERE id = ${id} RETURNING id`;
+        const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : 0} WHERE id = ${id} RETURNING id`;
         if (rows.length === 0) {
             throw new Error('Archive image no longer exists');
         }
@@ -169,7 +158,39 @@ export class SQLiteArchiveMetadataPort {
     }
 }
 
-const parseReferenceIds = (value?: string): number[] => {
+type ArchiveSummaryRow = Pick<ArchiveImageRow, 'id' | 'prompt' | 'quality' | 'timestamp' | 'favorite' | 'cost_ledger'>;
+
+function toArchiveSummary(row: ArchiveSummaryRow): ArchiveImageSummary {
+    return {
+        id: row.id,
+        prompt: row.prompt,
+        quality: row.quality,
+        timestamp: row.timestamp,
+        favorite: parseFavorite(row.favorite),
+        costLedger: parseCostLedger(row.cost_ledger),
+    };
+}
+
+function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
+    return {
+        ...toArchiveSummary(row),
+        storedUrl: row.url,
+        recoveryPlaceholder: row.recovery_placeholder === 1,
+        aspectRatio: row.aspectRatio,
+        background: row.background,
+        model: row.model,
+        width: optionalNumber(row.width),
+        height: optionalNumber(row.height),
+        style: row.style,
+        lighting: row.lighting,
+        palette: row.palette,
+        actualParameters: parseActualParameters(row.actual_parameters),
+        referenceIds: parseReferenceIds(row.ref_ids),
+        layerStack: parseLayerStack(row.layer_stack),
+    };
+}
+
+const parseReferenceIds = (value?: string | null): number[] => {
     if (!value) {
         return [];
     }
@@ -213,7 +234,7 @@ const parseActualParameters = (value?: string | null): ArchiveImage['actualParam
     }
 };
 
-const parseLayerStack = (value?: string): ArchiveLayerStack | undefined => {
+const parseLayerStack = (value?: string | null): ArchiveLayerStack | undefined => {
     if (!value) {
         return undefined;
     }

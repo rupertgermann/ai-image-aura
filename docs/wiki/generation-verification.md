@@ -54,3 +54,5 @@ npm run test:e2e -- e2e/provider-errors.spec.ts e2e/autopilot-failure.spec.ts e2
 ```
 
 Related: [generation simplification scope and constraints](generation-simplification.md) · [Local image model verification on 2026-12-10](local-image-models.md).
+
+For the 2026-12-12 follow-up, see the [isolated Archive, replay and controller checks](archive-replay-audit.md#focused-verification-on-2026-12-12), including the readiness fixture at `rupertgermann/ai-image-aura@7bf7f54`.

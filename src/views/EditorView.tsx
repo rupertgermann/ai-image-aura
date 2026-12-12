@@ -7,8 +7,7 @@ import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { EditorCanvas } from '../editor/EditorCanvas';
 import { LayerPanel } from '../editor/LayerPanel';
 import { resolveEditorShortcut } from '../editor/shortcuts';
-import { useEditorController } from '../editor/useEditorController';
-import type { EditorSaveContext } from '../archive/saveArchiveImage';
+import { useEditorController, type SaveEditorImage } from '../editor/useEditorController';
 import {
     IDEOGRAM_4_6_DEV_IMAGE_MODEL,
     LOCAL_PROVIDER,
@@ -54,7 +53,7 @@ interface EditorViewProps {
     localImageModels?: readonly LocalImageModelRoute[];
     localReasoning?: LocalReasoningConfig | null;
     getProviderCredential: (provider: Provider) => string | null;
-    onSave: (updatedUrl: string, context: EditorSaveContext) => void;
+    onSave: SaveEditorImage;
 }
 
 interface LoadedLocalReplay {
@@ -129,7 +128,10 @@ const EditorView: React.FC<EditorViewProps> = ({
     const layeredRoute = layeredRouteState.status === 'resolved' ? layeredRouteState.route : undefined;
     const waitingForReplayMask = requiresReplayMask && (!supportsTransformMask || !transformMaskFile);
     const unsupportedPaintedMask = !!transformMaskFile && !supportsTransformMask;
-    const maskStatus = maskError ?? (waitingForReplayMask ? 'Paint a mask or choose to continue without one.'
+    const replayMaskWarning = replay?.mask?.image === null
+        ? 'The saved mask is missing. Paint a new mask or continue without one.'
+        : 'Paint a mask or choose to continue without one.';
+    const maskStatus = maskError ?? (waitingForReplayMask ? replayMaskWarning
         : unsupportedPaintedMask && editRoute.status !== 'checking' ? 'Choose a runtime with verified painted masks or clear this mask.' : null);
     const {
         draftLoading,
@@ -531,7 +533,7 @@ const EditorView: React.FC<EditorViewProps> = ({
         );
     }
 
-    const captionRun = draft?.aiTransformProvenance?.localRun ?? image.actualParameters?.localEdit;
+    const captionRun = draft?.pendingAiTransforms?.at(-1)?.localRun ?? image.actualParameters?.localEdit;
     const referenceToView = viewingReferenceIndex === null ? undefined : referencePreviews[viewingReferenceIndex];
     const currentEditModelIsOffered = editModelChoices.some(({ slug }) => slug === aiEditModel);
 

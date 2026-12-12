@@ -1,18 +1,19 @@
 import { useCallback, useState } from 'react';
-import type { ToastType } from '../components/Toast';
+import type { ToastAction, ToastType } from '../components/Toast';
 
 interface AppToast {
     id: string;
     message: string;
     type: ToastType;
+    action?: ToastAction;
 }
 
 export function useAppNotifications() {
     const [toasts, setToasts] = useState<AppToast[]>([]);
 
-    const addToast = useCallback((message: string, type: ToastType = 'info') => {
+    const addToast = useCallback((message: string, type: ToastType = 'info', action?: ToastAction) => {
         const id = crypto.randomUUID();
-        setToasts((currentToasts) => [...currentToasts, { id, message, type }]);
+        setToasts((currentToasts) => [...currentToasts, { id, message, type, action }]);
     }, []);
 
     const removeToast = useCallback((id: string) => {

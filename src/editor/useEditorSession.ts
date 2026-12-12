@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ArchiveImage, ArchiveLayerBlendMode, ArchiveShapeLayer, ArchiveSvgLayer } from '../db/types';
-import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
+import { draftRevision, loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
 import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
-import { fileToDataURL } from '../utils/file';
+import { fileToDataURL, readImageSize } from '../utils/file';
 import { hasSameLayerContent, prepareLayerContent } from './layerContent';
 import { validateSvgLayerSource } from './svgLayerSource';
 import {
@@ -51,7 +51,11 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
     const hasPendingImports = useCallback(() => pendingImports.current > 0, []);
     const latestDraft = useRef<EditorDraft | null>(null);
     const sessionRevision = useRef(0);
+    // If autosave fails, cleanup must still target the last draft that reached storage.
+    const storedRevision = useRef<string | Promise<string>>('legacy');
+    const getStoredRevision = useCallback(() => storedRevision.current, []);
     const restoreDraft = useEffectEvent((persisted: EditorDraft | null) => {
+        storedRevision.current = draftRevision(persisted);
         const next = image && persisted ? repairEditorDraftForImage(persisted, image) : savedDraft;
         latestDraft.current = next;
         setHistory(next ? { past: [], present: next, future: [] } : null);
@@ -74,8 +78,14 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         return () => { cancelled = true; sessionRevision.current += 1; latestDraft.current = null; };
     }, [sessionKey]);
     const persistDraft = useCallback((next: EditorDraft) => {
-        void saveEditorDraft(sessionKey, next).then(() => setDraftError(null)).catch(() => {
+        const previous = storedRevision.current;
+        const revision = crypto.randomUUID();
+        storedRevision.current = saveEditorDraft(sessionKey, { ...next, draftRevision: revision }).then(() => {
+            setDraftError(null);
+            return revision;
+        }).catch(() => {
             setDraftError('Your draft could not be stored. Save to the archive before leaving this page.');
+            return previous;
         });
     }, [sessionKey]);
     const draft = history?.present ?? savedDraft;
@@ -198,7 +208,11 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         }, false);
     }, [commitDraft, draft]);
 
-    const mutateLayerStack = useCallback((nextLayerStack: EditorDraft['layerStack'], nextSelection?: string[]) => {
+    const mutateLayerStack = useCallback((
+        nextLayerStack: EditorDraft['layerStack'],
+        nextSelection?: string[],
+        pendingAiTransforms = draft?.pendingAiTransforms,
+    ) => {
         if (!draft || nextLayerStack === draft.layerStack) {
             return;
         }
@@ -213,6 +227,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         commitDraft({
             ...draft,
             layerStack: nextLayerStack,
+            pendingAiTransforms,
             selectedLayerIds,
             primarySelectedLayerId,
         });
@@ -333,6 +348,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         draftLoading,
         importing,
         hasPendingImports,
+        getStoredRevision,
         draftError: editError ?? draftError,
         draft,
         layerStack: draft?.layerStack ?? null,
@@ -397,13 +413,21 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
             if (!editableLayerIds.length) return;
             const result = duplicateLayers(draft.layerStack, editableLayerIds, makeId);
-            mutateLayerStack(result.layerStack, result.duplicatedIds);
+            const transforms = draft.pendingAiTransforms?.map((edit) => {
+                const copies = edit.resultLayerIds.flatMap((id) => result.copyIds.get(id) ?? []);
+                return copies.length ? { ...edit, resultLayerIds: [...edit.resultLayerIds, ...copies] } : edit;
+            });
+            mutateLayerStack(result.layerStack, result.duplicatedIds, transforms);
         },
         deleteSelectedLayers: () => {
             if (!draft) return;
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
             if (!editableLayerIds.length) return;
-            mutateLayerStack(deleteLayers(draft.layerStack, editableLayerIds));
+            const remaining = deleteLayers(draft.layerStack, editableLayerIds);
+            // Keep the original result identity while a copy survives, even if another tab saves the original.
+            const transforms = draft.pendingAiTransforms?.filter(edit =>
+                remaining.layers.some(layer => edit.resultLayerIds.includes(layer.id)));
+            mutateLayerStack(remaining, undefined, transforms);
         },
         moveSelectedLayer: (direction: -1 | 1) => {
             if (!draft?.primarySelectedLayerId) return;
@@ -459,16 +483,4 @@ async function prepareSvgUpload(file: File, layerStack: EditorDraft['layerStack'
         const detail = error instanceof Error ? ` ${error.message}` : '';
         throw new Error(`Could not import SVG “${name}”.${detail}`, { cause: error });
     }
-}
-
-function readImageSize(source: string): Promise<{ width: number; height: number } | undefined> {
-    return new Promise((resolve) => {
-        const image = new Image();
-        image.onload = () => resolve({
-            width: image.naturalWidth || image.width,
-            height: image.naturalHeight || image.height,
-        });
-        image.onerror = () => resolve(undefined);
-        image.src = source;
-    });
 }

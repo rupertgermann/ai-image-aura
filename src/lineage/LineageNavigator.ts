@@ -1,7 +1,7 @@
 import type { ArchiveImage } from '../db/types';
 import type { GenerateSessionStore } from '../generate-session/GenerateSession';
 import { dataURLtoFile } from '../utils/file';
-import type { LineageStore } from './LineageStore';
+import type { LineageStep, LineageStore } from './LineageStore';
 import { buildEditorReplay, buildGenerateReplay, isEditorReplayable, isGenerateReplayable, type EditorReplay } from './replayLineageStep';
 import { parseLocalRunInputAssets, readExactReferenceDataUrls } from './localRunInputs';
 
@@ -27,7 +27,7 @@ export interface LineageNavigator {
 export interface LineageNavigatorDeps {
     lineageStore: Pick<LineageStore, 'getById'>;
     sessionStore: Pick<GenerateSessionStore, 'transfer'>;
-    findImage: (archiveImageId: string) => ArchiveImage | null;
+    findImage: (archiveImageId: string) => Promise<ArchiveImage | null> | ArchiveImage | null;
 }
 
 export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavigator {
@@ -40,24 +40,10 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 return { status: 'unavailable', reason: 'This step cannot be replayed into Generate' };
             }
 
-            const image = findImage(step.archiveImageId);
-            const savedReferences = step.stepType === 'autopilot-iteration' ? step.metadata.references : undefined;
-            const referenceImages = step.metadata.referenceImages;
-            const referenceCount = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
-                ? referenceImages.count
-                : step.metadata.referenceCount;
-            const knownEmpty = step.stepType !== 'autopilot-iteration' && referenceCount === 0;
-            const exactInputs = parseLocalRunInputAssets(step.metadata.localRunInputs);
-            const references = step.metadata.localRunInputs === undefined
-                ? savedReferences ?? image?.references ?? (image || knownEmpty ? [] : null)
-                : exactInputs?.kind === 'generation' ? readExactReferenceDataUrls(exactInputs) : null;
-            if (!Array.isArray(references) || !references.every((reference) => typeof reference === 'string')) {
-                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable' };
-            }
-            try {
-                references.forEach((reference) => dataURLtoFile(reference, 'reference.png'));
-            } catch {
-                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable' };
+            const image = await findImage(step.archiveImageId);
+            const references = replayReferences(step, image);
+            if (!references) {
+                return { status: 'unavailable', reason: 'The reference inputs for this step are unavailable. Your Generate session is unchanged.' };
             }
             const replay = buildGenerateReplay(image, step);
             await sessionStore.transfer({ ...replay, references });
@@ -71,7 +57,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 return { status: 'unavailable', reason: 'This step cannot be replayed into Editor' };
             }
 
-            const image = findImage(step.archiveImageId);
+            const image = await findImage(step.archiveImageId);
             if (!image) {
                 return { status: 'unavailable', reason: 'Selected step image is missing from the local archive' };
             }
@@ -93,10 +79,41 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
             if (isGenerateReplayable(step)) {
                 return { status: 'forked', destination: 'generate' };
             }
-            const image = findImage(step.archiveImageId);
+            const image = await findImage(step.archiveImageId);
             return image
                 ? { status: 'forked', destination: 'editor', image }
                 : { status: 'unavailable', reason: 'Selected step image is missing from the local archive' };
         },
     };
+}
+
+function replayReferences(step: LineageStep, image: ArchiveImage | null): string[] | null {
+    const { referenceImages, localRunInputs } = step.metadata;
+    const count = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
+        ? referenceImages.count
+        : step.metadata.referenceCount;
+    if (count === 0) return [];
+
+    let references: unknown;
+    if (localRunInputs !== undefined) {
+        const inputs = parseLocalRunInputAssets(localRunInputs);
+        references = inputs?.kind === 'generation' ? readExactReferenceDataUrls(inputs) : null;
+    } else if (step.stepType === 'autopilot-iteration') {
+        references = step.metadata.references;
+    } else if (step.stepType === 'generation' && image && count === undefined) {
+        return [];
+    } else {
+        // Legacy positional IDs can point to replacement images even when history shows a single step.
+        return null;
+    }
+
+    if (!Array.isArray(references) || !references.every(reference => typeof reference === 'string')) return null;
+    if (count !== undefined && references.length !== count) return null;
+    if (step.stepType === 'reference-generation' && !references.length) return null;
+    try {
+        references.forEach(reference => dataURLtoFile(reference, 'reference.png'));
+    } catch {
+        return null;
+    }
+    return references;
 }

@@ -8,6 +8,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { build } from 'vite';
+import { observeArchiveReads } from './archive-read-probe.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const label = process.argv[2] ?? 'current';
@@ -65,6 +66,7 @@ await context.route('**/*', route => {
     const url = new URL(route.request().url());
     return url.origin === origin || url.protocol === 'data:' || url.protocol === 'blob:' ? route.continue() : route.abort();
 });
+await context.addInitScript(observeArchiveReads);
 await context.addInitScript(() => {
     window.perfCounters = { reads: 0, writes: 0, writeCharacters: 0, archiveInitStatements: 0, longTasks: [] };
     const postMessage = Worker.prototype.postMessage;
@@ -106,7 +108,14 @@ try {
         const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(image)));
         return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     });
-    await page.goto(origin);
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    await page.getByLabel('Prompt', { exact: true }).waitFor({ state: 'visible' });
+    await nextPaint();
+    const generateStartup = await page.evaluate(() => ({
+        reads: window.archiveReads.length,
+        characters: window.archiveReads.reduce((total, read) => total + read.characters, 0),
+    }));
+    console.log(JSON.stringify({ label, generateStartup }));
     await navigation.getByRole('button', { name: 'Archive', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.image-card').length === 300);
     await nextPaint();
@@ -178,6 +187,7 @@ try {
     assert.equal(stored.imageUrlLength, fixture.artworkBytes);
     assert(stored.layerUrlLengths.every(length => length === fixture.artworkBytes));
     if (process.env.PERF_EXPECT_METADATA_ONLY === '1') {
+        assert.equal(generateStartup.reads, 0, 'Generate starts without reading archive assets');
         assert(samples.every(sample => sample.favoriteReads === 0 && sample.favoriteWrites === 0), 'Favorite updates perform no IndexedDB asset I/O');
         const missingError = await page.evaluate(async () => {
             const { archiveStore } = await import('/assets/fixture.js');
@@ -209,7 +219,7 @@ try {
     }
     await writeFile(path.join(output, 'results.json'), JSON.stringify({ label, build: buildInfo,
         browser: browser.version(), platform: `${os.platform()} ${os.arch()}`, cpu: os.cpus()[0].model,
-        viewport: { width: 1440, height: 1000 }, runs, fixture, samples, summary,
+        viewport: { width: 1440, height: 1000 }, runs, fixture, generateStartup, samples, summary,
         checks: { stored, editorDraftSurvivesReload: true, pageErrors: errors } }, null, 2));
     console.log(JSON.stringify({ output, summary }, null, 2));
 } finally {

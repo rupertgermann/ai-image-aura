@@ -25,7 +25,7 @@ import {
     type CompletionNotificationPayload,
     type CompletionNotificationPort,
 } from '../app/CompletionNotificationPort';
-import { dataURLtoFile } from '../utils/file';
+import { dataURLtoFile, readImageSize } from '../utils/file';
 import { getProviderLabel, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import { withFluxImageBoxes } from './localImageOptions';
 
@@ -111,7 +111,7 @@ interface AddGeneratedResultAsReferenceActionInput extends AddGeneratedResultAsR
     setNotice: (message: string | null) => void;
 }
 
-function buildGeneratedArchiveImage({
+async function buildGeneratedArchiveImage({
     id,
     url,
     timestamp,
@@ -119,9 +119,11 @@ function buildGeneratedArchiveImage({
     references,
     actualParameters,
     costLedger,
-}: BuildGeneratedArchiveImageInput): ArchiveImage {
+}: BuildGeneratedArchiveImageInput): Promise<ArchiveImage> {
     const archiveFields = getActiveGenerateArchiveFields(draft);
     const localRun = actualParameters?.localRun;
+    // Auto is a replay setting. Its requested size doesn't describe the returned pixels.
+    const measured = archiveFields.aspectRatio === 'auto' ? await readImageSize(url) : undefined;
 
     return {
         id,
@@ -129,8 +131,8 @@ function buildGeneratedArchiveImage({
         prompt: localRun?.originalPrompt ?? draft.prompt,
         model: draft.model,
         timestamp,
-        width: localRun?.actual.width ?? archiveFields.width,
-        height: localRun?.actual.height ?? archiveFields.height,
+        width: measured?.width ?? localRun?.actual.width ?? archiveFields.width,
+        height: measured?.height ?? localRun?.actual.height ?? archiveFields.height,
         quality: archiveFields.quality,
         aspectRatio: archiveFields.aspectRatio,
         background: archiveFields.background,
@@ -166,7 +168,7 @@ export async function saveGenerateResultSlots({
 
     for (const slot of results.filter(shouldSaveSlot)) {
         const archiveImageId = createArchiveImageId();
-        const image = buildGeneratedArchiveImage({
+        const image = await buildGeneratedArchiveImage({
             id: archiveImageId,
             url: slot.imageUrl,
             timestamp: now().toISOString(),
@@ -250,7 +252,11 @@ export function notifyGenerateCompletion({
         return;
     }
 
-    notificationPort.showCompletion({ title, body });
+    try {
+        notificationPort.showCompletion({ title, body });
+    } catch {
+        // Browsers can reject notification delivery even with permission granted.
+    }
 }
 
 function createAutopilotCompletionNotification(result: AutopilotSessionResult): CompletionNotificationPayload {
@@ -306,6 +312,8 @@ export function useGenerateController({
     const [autopilotPreview, setAutopilotPreview] = useState<AutopilotPreview | null>(null);
     const [currentPartialResult, setCurrentPartialResult] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
+    const [nativeJob, setNativeJob] = useState<AbortController | null>(null);
+    const [generationNotice, setGenerationNotice] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [translatingGoal, setTranslatingGoal] = useState(false);
     const [goalTranslationCostContext, setGoalTranslationCostContext] = useState<{
@@ -318,8 +326,9 @@ export function useGenerateController({
     const [error, setError] = useState<string | null>(null);
     const autopilotSessionRef = useRef<AutopilotSession | null>(null);
     const autopilotCancelRequested = useRef(false);
-    const partialRunIdRef = useRef(0);
+    const runIdRef = useRef(0);
     const restorationRef = useRef<GenerateSessionRestoration | null>(null);
+    const [restoreStatus, setRestoreStatus] = useState<'pending' | 'ready' | 'failed'>('pending');
 
     const latestIteration = autopilotPreview?.iterations.at(-1);
     const batch = displayedBatch?.snapshot ?? null;
@@ -335,11 +344,15 @@ export function useGenerateController({
         ? latestIteration?.imageDataUrl ?? autopilotPreview.previousImageUrl
         : getFirstSuccessfulResultSlot(currentBatchResults)?.imageUrl ?? null;
 
-    const adoptBatch = useCallback(async (next: DisplayedBatch, persistedDraft = next.snapshot.draft) => {
+    const adoptBatch = useCallback(async (next: DisplayedBatch, savedSlotsDraft?: GenerateRunDraft) => {
         if (restorationRef.current?.session === session) restorationRef.current.batch = null;
+        setRestoreStatus(status => status === 'failed' ? 'ready' : status);
         setDisplayedBatch(next);
         setAutopilotPreview(null);
-        await session.saveCurrentBatch({ ...next.snapshot, draft: persistedDraft });
+        await session.saveCurrentBatch(
+            { ...next.snapshot, draft: savedSlotsDraft ?? next.snapshot.draft },
+            savedSlotsDraft ? 'saved-slots' : 'new',
+        );
     }, [session]);
 
     const updateDraft = useCallback((patch: Partial<GenerateDraft>) => {
@@ -356,39 +369,61 @@ export function useGenerateController({
         if (restorationRef.current?.session !== session) {
             restorationRef.current = {
                 session,
-                batch: session.loadCurrentBatch(),
+                batch: session.loadCurrentBatch().catch(() => session.loadCurrentBatch()),
                 references: session.consumeTransferredReferences(),
             };
         }
         const restoration = restorationRef.current;
         let active = true;
 
-        void restoration.batch?.then((batch) => {
+        let batchReadFailed = false;
+        const batchReady = restoration.batch?.then((batch) => {
             if (active && restoration.batch && batch) {
                 setDisplayedBatch({ snapshot: batch, autopilotSummary: null });
+                return batch;
             }
         }, () => {
+            batchReadFailed = true;
             if (active && restoration.batch && !runningRef.current && !savingRef.current) {
-                setError('Could not restore the saved generation results.');
+                setError('Could not restore the saved generation results. Reload to try again.');
             }
         });
 
-        void restoration.references?.then((references) => {
+        const referencesReady = restoration.references?.then(async (references) => {
             if (!active) return;
             restoration.references = null;
             if (references.length > 0) {
                 replaceReferences(references);
+                return;
             }
-        }, () => {
+            const batch = await batchReady;
+            const selection = batch?.draftReferences ?? batch?.references;
+            if (active && restoration.batch && batch && selection?.length && hasUnsavedSuccessfulResults(batch.results)) {
+                replaceReferences(selection);
+            }
+        }).catch(() => {
             if (!active) return;
             restoration.references = null;
             if (!runningRef.current && !savingRef.current) {
-                setError('Could not restore transferred reference images.');
+                setError('Could not restore reference images.');
             }
+        });
+
+        // An Archive transfer must not clear a batch we have not finished checking.
+        void Promise.all([batchReady, referencesReady]).then(() => {
+            if (active) setRestoreStatus(batchReadFailed && restoration.batch ? 'failed' : 'ready');
         });
 
         return () => { active = false; };
     }, [replaceReferences, session]);
+
+    const stopGeneration = nativeJob ? () => {
+        nativeJob.abort();
+        setNativeJob(null);
+        setGenerationNotice('Stopped waiting. The Local server has not confirmed cancellation and may still be generating.');
+        runningRef.current = false;
+        setLoading(false);
+    } : undefined;
 
     const generate = useCallback(async () => {
         if (runningRef.current || savingRef.current) return;
@@ -404,7 +439,9 @@ export function useGenerateController({
         runningRef.current = true;
         setLoading(true);
         setError(null);
-        const partialRunId = ++partialRunIdRef.current;
+        const runId = ++runIdRef.current;
+        const controller = new AbortController();
+        setGenerationNotice(null);
         setCurrentPartialResult(null);
         let completionNotification: CompletionNotificationPayload | null = null;
 
@@ -417,7 +454,7 @@ export function useGenerateController({
             const runLineageSource = session.loadLineageSource();
             const onPartialImage = shouldStreamGeneratePartials(draft)
                 ? (imageUrl: string) => {
-                    if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(imageUrl);
+                    if (runIdRef.current === runId) setCurrentPartialResult(imageUrl);
                 }
                 : undefined;
             const usedReferences = await workflow.serializeReferences(usedReferenceImages.slice());
@@ -433,9 +470,18 @@ export function useGenerateController({
                 ...(isNewLocalImageModelSlug(runDraft.model) ? {
                     localOptions: withFluxImageBoxes(runDraft.localOptions, runDraft.localFluxBoxes),
                     localReplay: runDraft.localReplay,
+                    nativeJob: {
+                        signal: controller.signal,
+                        onStart: () => setNativeJob(controller),
+                        onCancelled: () => {
+                            if (runIdRef.current === runId) setGenerationNotice('Generation cancelled.');
+                        },
+                    },
                     localReasoning,
                 } : {}),
             });
+            if (controller.signal.aborted) return;
+            setNativeJob(null);
             const batchResults = buildGenerateResultSlots(results);
             const successfulResult = getFirstSuccessfulResultSlot(batchResults);
             const batchError = successfulResult ? null : [...new Set(batchResults.flatMap((result) =>
@@ -456,7 +502,7 @@ export function useGenerateController({
                 lineageSource: runLineageSource,
             };
 
-            if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(null);
+            if (runIdRef.current === runId) setCurrentPartialResult(null);
             await adoptBatch({ snapshot: batchSnapshot, autopilotSummary: null });
 
             if (batchError) {
@@ -475,14 +521,20 @@ export function useGenerateController({
                 body: 'Your image is ready in AURA.',
             };
         } catch (err: unknown) {
+            if (controller.signal.aborted) return;
+            setNativeJob(null);
             const message = err instanceof Error ? err.message : 'Failed to generate image';
-            if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(null);
+            if (runIdRef.current === runId) setCurrentPartialResult(null);
             setError(message);
             completionNotification = {
                 title: 'Generation failed',
                 body: message,
             };
         } finally {
+            if (!controller.signal.aborted) {
+                runningRef.current = false;
+                setLoading(false);
+            }
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -491,8 +543,6 @@ export function useGenerateController({
                     ...completionNotification,
                 });
             }
-            runningRef.current = false;
-            setLoading(false);
         }
     }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, localReasoning, referenceImages, session, updateDraft, workflow]);
 
@@ -535,6 +585,8 @@ export function useGenerateController({
             return null;
         }
 
+        ++runIdRef.current;
+        setGenerationNotice(null);
         autopilotCancelRequested.current = false;
         runningRef.current = true;
         setLoading(true);
@@ -622,6 +674,10 @@ export function useGenerateController({
             };
             return null;
         } finally {
+            setAutopilotPreview(null);
+            autopilotSessionRef.current = null;
+            runningRef.current = false;
+            setLoading(false);
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -630,10 +686,6 @@ export function useGenerateController({
                     ...completionNotification,
                 });
             }
-            setAutopilotPreview(null);
-            autopilotSessionRef.current = null;
-            runningRef.current = false;
-            setLoading(false);
         }
     }, [adoptBatch, currentResult, imageCredential, completionNotificationPort, completionNotificationsEnabled, createAutopilot, draft, getProviderCredential, goalTranslationCostContext, isDocumentHidden, lineage, localReasoning, reasoningModel, referenceImages, session, updateDraft, workflow]);
 
@@ -697,6 +749,8 @@ export function useGenerateController({
         if (runningRef.current || savingRef.current) return;
         if (restorationRef.current?.session === session) restorationRef.current.batch = null;
         setError(null);
+        ++runIdRef.current;
+        setGenerationNotice(null);
         setDisplayedBatch(null);
         setAutopilotPreview(null);
         setCurrentPartialResult(null);
@@ -704,6 +758,7 @@ export function useGenerateController({
     }, [session]);
 
     return {
+        restoreStatus,
         currentResult,
         currentPartialResult,
         currentBatchResults,
@@ -719,6 +774,8 @@ export function useGenerateController({
         translateGoal,
         updateDraft,
         generate,
+        stopGeneration,
+        generationNotice,
         runAutopilot,
         cancelAutopilot,
         save,

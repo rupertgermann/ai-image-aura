@@ -52,3 +52,5 @@ The baseline live GPT Image 2.6 Flare edit and replay saved successfully with by
 After Rupert requested exact hosted preservation, local and OpenAI masked transforms shared the clipped overlay, the guard against the Soft filter, and saved selected-layer IDs for replay. The live Flare edit and replay saved and reopened with byte-identical masks. Each changed zero of 1,009,792 pixels outside the mask. Inside the mask, the edit changed 38,784 pixels and the replay changed 38,783.
 
 On 2026-12-10, the seven-model milestone repeated the live Qwen and FLUX.2 Editor mask replays. [Local image model verification](local-image-models.md).
+
+On 2026-12-12, `rupertgermann/ai-image-aura@be3268d` superseded the silent unmasked replay path for [missing PNGs after recovery](archive-replay-audit.md#replay-and-recovery-on-2026-12-12). The earlier live runs exercised intact masks.

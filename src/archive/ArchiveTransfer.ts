@@ -36,7 +36,7 @@ interface BuildArchiveZipDeps {
 
 interface ImportArchiveZipDeps {
     archiveStore: Pick<ArchiveStore, 'get' | 'save'>;
-    lineageStore: Pick<LineageStore, 'save'>;
+    lineageStore: Pick<LineageStore, 'getById' | 'save'>;
     loadZip?: (input: Blob | Uint8Array | ArrayBuffer) => Promise<JSZip>;
 }
 
@@ -63,13 +63,15 @@ export async function buildArchiveZip(images: ArchiveImage[], deps: BuildArchive
         zip.file(imageFileName, await imageUrlToBytes(image.url));
 
         const references = await Promise.all((image.references ?? []).map(async (reference, index) => {
-            const fileName = `aura-${image.id}-reference-${index}.png`;
-            zip.file(fileName, await imageUrlToBytes(reference));
+            const bytes = await imageUrlToBytes(reference);
+            const extension = rasterFileExtension(rasterMimeType(bytes) ?? 'image/png');
+            const fileName = `aura-${image.id}-reference-${index}.${extension}`;
+            zip.file(fileName, bytes);
             return { fileName };
         }));
         const layerStack = image.layerStack ? {
             ...image.layerStack,
-            layers: await Promise.all(image.layerStack.layers.map((layer) => addLayerToZip(zip, image.id, layer))),
+            layers: await Promise.all(image.layerStack.layers.map((layer) => addLayerToZip(zip, image, layer))),
         } : undefined;
 
         archiveManifestImages.push({
@@ -132,7 +134,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
             continue;
         }
 
-        const imageUrl = await blobToDataUrl(await imageFile.async('blob'));
+        const imageUrl = await readRasterDataUrl(imageFile);
         const references: string[] = [];
 
         for (const reference of image.references) {
@@ -142,7 +144,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
                 continue;
             }
 
-            references.push(await blobToDataUrl(await referenceFile.async('blob')));
+            references.push(await readRasterDataUrl(referenceFile));
         }
         const layerStack = await importLayerStack(zip, svgSources, image.layerStack, missingAssetFiles);
         if (missingAssetFiles.length > previousMissingCount && await deps.archiveStore.get(image.id)) {
@@ -182,6 +184,19 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
     const importedStepIds: string[] = [];
     for (const step of steps) {
         const hydratedStep = await hydrateLineageAssetsFromZip(zip, step, missingAssetFiles);
+        const mask = readEditorLineageTransformMask(hydratedStep.metadata);
+        const inputs = parseLocalRunInputAssets(hydratedStep.metadata.localRunInputs);
+        const missingReferences = inputs?.kind === 'generation' && inputs.references.some(asset => 'fileName' in asset);
+        if ((mask && !mask.dataUrl) || missingReferences) {
+            const stored = await deps.lineageStore.getById(step.id);
+            if (mask && !mask.dataUrl && stored && readEditorLineageTransformMask(stored.metadata)?.dataUrl) continue;
+            if (missingReferences && stored?.archiveImageId === step.archiveImageId && stored.stepType === step.stepType) {
+                // Keep the entire saved step. Never combine references from two versions.
+                const saved = parseLocalRunInputAssets(stored.metadata.localRunInputs);
+                if (saved?.kind === 'generation' && saved.references.length === inputs.references.length
+                    && saved.references.every((asset, index) => 'dataUrl' in asset && asset.mimeType === inputs.references[index].mimeType)) continue;
+            }
+        }
         await deps.lineageStore.save(hydratedStep);
         importedStepIds.push(hydratedStep.id);
     }
@@ -243,9 +258,11 @@ async function addLineageAssetsToZip(zip: JSZip, steps: LineageStep[]): Promise<
         if (inputs) {
             nextStep.metadata.localRunInputs = await mapLocalRunInputAssets(inputs, async (asset, role) => {
                 if (!('dataUrl' in asset)) return asset;
-                const fileName = `aura-${step.id}-local-${role}.${getImageExtension(asset.mimeType)}`;
-                zip.file(fileName, await imageUrlToBytes(asset.dataUrl));
-                return { fileName, mimeType: asset.mimeType };
+                const bytes = await imageUrlToBytes(asset.dataUrl);
+                const type = rasterMimeType(bytes);
+                const fileName = `aura-${step.id}-local-${role}.${type ? rasterFileExtension(type) : 'bin'}`;
+                zip.file(fileName, bytes);
+                return { fileName, mimeType: type ?? asset.mimeType };
             });
         }
 
@@ -279,7 +296,9 @@ async function hydrateLineageAssetsFromZip(zip: JSZip, step: LineageStep, missin
                 missingAssetFiles.push(asset.fileName);
                 return asset;
             }
-            return { dataUrl: bytesToDataUrl(await file.async('uint8array'), asset.mimeType), mimeType: asset.mimeType };
+            const bytes = await file.async('uint8array');
+            const mimeType = rasterMimeType(bytes) ?? asset.mimeType;
+            return { dataUrl: bytesToDataUrl(bytes, mimeType), mimeType };
         });
     }
 
@@ -298,17 +317,43 @@ async function mapLocalRunInputAssets(
     return { ...assets, target, references, ...(compositionContext ? { compositionContext } : {}) };
 }
 
-function getImageExtension(mimeType: string): string {
-    return /^(image\/)(png|jpeg|webp|gif)$/.exec(mimeType)?.[2] ?? 'bin';
+// Older archives may label a JPEG as PNG. Check the encoded bytes, even for data URLs.
+function rasterMimeType(bytes: Uint8Array) {
+    const header = String.fromCharCode(...bytes.subarray(0, 16));
+    if (header.startsWith('\x89PNG\r\n\x1a\n') && header.endsWith('IHDR')) return 'image/png';
+    if (header.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+    if (header.startsWith('RIFF') && header.startsWith('WEBP', 8)) return 'image/webp';
+    if (header.startsWith('GIF87a') || header.startsWith('GIF89a')) return 'image/gif';
+    if (header.startsWith('ftypavif', 4) || header.startsWith('ftypavis', 4)) return 'image/avif';
+    if (header.startsWith('BM') && bytes.length >= 26) return 'image/bmp';
+    if (header.startsWith('\0\0\x01\0')) return 'image/x-icon';
 }
 
-async function addLayerToZip(zip: JSZip, imageId: string, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
-    const fileName = `aura-${imageId}-layer-${layer.id}`;
+function rasterFileExtension(mimeType: NonNullable<ReturnType<typeof rasterMimeType>>) {
+    return mimeType === 'image/x-icon' ? 'ico' : mimeType.slice('image/'.length);
+}
+
+async function addLayerToZip(zip: JSZip, image: ArchiveImage, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
+    const fileName = `aura-${image.id}-layer-${layer.id}`;
     if (isRasterLayer(layer)) {
         const { assetUrl, ...metadata } = layer;
-        const assetFileName = `${fileName}.png`;
-        zip.file(assetFileName, await imageUrlToBytes(assetUrl));
-        return { ...metadata, assetFileName };
+        try {
+            if (!assetUrl?.trim()) throw new Error('Missing layer data');
+            const bytes = await imageUrlToBytes(assetUrl);
+            const mimeType = rasterMimeType(bytes);
+            if (!mimeType) throw new Error('Invalid raster image data');
+            if (typeof window !== 'undefined') {
+                const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+                bitmap.close();
+            }
+            const assetFileName = `${fileName}.${rasterFileExtension(mimeType)}`;
+            zip.file(assetFileName, bytes);
+            return { ...metadata, assetFileName };
+        } catch (cause) {
+            const title = image.prompt.trim().slice(0, 60);
+            const label = title ? `“${title}” (${image.id})` : image.id;
+            throw new Error(`Cannot export ${label}. Layer “${layer.name || layer.id}” is missing or unreadable.`, { cause });
+        }
     }
     if (layer.kind === 'svg') {
         const { svgSource, ...metadata } = layer;
@@ -370,7 +415,7 @@ async function importLayerStack(
         } else {
             const file = zip.file(assetFileName);
             if (file) {
-                layers.push({ ...layerMetadata, assetUrl: await blobToDataUrl(await file.async('blob')) });
+                layers.push({ ...layerMetadata, assetUrl: await readRasterDataUrl(file) });
                 continue;
             }
         }
@@ -386,9 +431,9 @@ async function importLayerStack(
     };
 }
 
-async function blobToDataUrl(blob: Blob) {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    return bytesToDataUrl(bytes, blob.type || 'image/png');
+async function readRasterDataUrl(file: JSZip.JSZipObject) {
+    const bytes = await file.async('uint8array');
+    return bytesToDataUrl(bytes, rasterMimeType(bytes) ?? 'image/png');
 }
 
 function bytesToDataUrl(bytes: Uint8Array, mimeType: string) {
@@ -404,6 +449,7 @@ function bytesToDataUrl(bytes: Uint8Array, mimeType: string) {
 async function imageUrlToBytes(url: string) {
     if (!url.startsWith('data:')) {
         const response = await fetch(url);
+        if (!response.ok) throw new Error(`Image request failed (HTTP ${response.status})`);
         return new Uint8Array(await response.arrayBuffer());
     }
 

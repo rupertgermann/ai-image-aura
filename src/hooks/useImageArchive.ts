@@ -1,20 +1,21 @@
 import { useState, useEffect, useCallback } from 'react';
-import { archiveStore, type ArchiveStore } from '../archive/ArchiveStore';
-import type { ArchiveImage } from '../db/types';
+import { archiveStore, summarizeImage, type ArchiveStore } from '../archive/ArchiveStore';
+import type { ArchiveImage, ArchiveImageSummary } from '../db/types';
 
 type ArchiveOperation = 'load' | 'save' | 'delete';
 
 interface UseImageArchiveOptions {
     store?: ArchiveStore;
+    loadOnMount?: boolean;
     onError?: (error: Error, operation: ArchiveOperation) => void;
 }
 
-export const sortImagesByTimestamp = (images: ArchiveImage[]) => {
+export const sortImagesByTimestamp = (images: ArchiveImageSummary[]) => {
     return [...images].sort((left, right) => right.timestamp.localeCompare(left.timestamp));
 };
 
 export function filterArchiveImages(
-    images: ArchiveImage[],
+    images: ArchiveImageSummary[],
     options: { search: string; favoritesOnly: boolean },
 ) {
     const search = options.search.trim().toLowerCase();
@@ -31,14 +32,14 @@ export function filterArchiveImages(
 export function useImageArchive(options: UseImageArchiveOptions = {}) {
     const store = options.store ?? archiveStore;
     const onError = options.onError;
-    const [images, setImages] = useState<ArchiveImage[]>([]);
+    const [images, setImages] = useState<ArchiveImageSummary[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<Error | null>(null);
 
     const loadImages = useCallback(async () => {
         try {
             setLoading(true);
-            const data = await store.list();
+            const data = await store.listSummaries();
             setError(null);
             setImages(sortImagesByTimestamp(data));
         } catch (err) {
@@ -53,7 +54,7 @@ export function useImageArchive(options: UseImageArchiveOptions = {}) {
     const publishSavedImage = useCallback((image: ArchiveImage) => {
         setError(null);
         setImages((current) => sortImagesByTimestamp([
-            image,
+            summarizeImage(image),
             ...current.filter((entry) => entry.id !== image.id),
         ]));
     }, []);
@@ -87,8 +88,31 @@ export function useImageArchive(options: UseImageArchiveOptions = {}) {
     };
 
     useEffect(() => {
-        loadImages();
-    }, [loadImages]);
+        if (options.loadOnMount !== false) void loadImages();
+    }, [loadImages, options.loadOnMount]);
 
     return { images, loading, error, setFavorite, publishSavedImage, deleteImage, refresh: loadImages };
+}
+
+// A changing or cleared ID invalidates the previous request, including a late read after deletion.
+export function useArchiveImage(id: string | null, onError?: (error: Error) => void) {
+    const [result, setResult] = useState<{ id: string; image: ArchiveImage | null } | null>(null);
+
+    if (result && result.id !== id) setResult(null);
+
+    useEffect(() => {
+        if (!id) return;
+        let cancelled = false;
+        archiveStore.get(id).then((image) => {
+            if (!cancelled) setResult({ id, image });
+        }).catch((error) => {
+            if (cancelled) return;
+            setResult({ id, image: null });
+            onError?.(error instanceof Error ? error : new Error('Failed to load image'));
+        });
+        return () => { cancelled = true; };
+    }, [id, onError]);
+
+    if (!id) return null;
+    return result?.id === id ? result.image : undefined;
 }

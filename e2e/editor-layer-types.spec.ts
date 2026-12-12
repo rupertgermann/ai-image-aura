@@ -649,3 +649,52 @@ test('restores a pre-change raster ZIP and exports its edited stack as v1', asyn
     });
     expect(zip.file(/\.png$/)).toHaveLength(3);
 });
+
+test('Archive refuses a missing or invalid raster layer and exports its original pixels after repair', async ({ context, page, baseURL }, testInfo) => {
+    await blockExternalRequests(context, baseURL);
+    await page.goto('/');
+    const original = await readFile(legacyFixture);
+    const file = `aura-${legacyId}-layer-overlay.png`;
+    const expected = await (await JSZip.loadAsync(original)).file(file)!.async('nodebuffer');
+    await importArchive(page, original);
+
+    async function setOverlay(asset: string | null) {
+        await page.evaluate(async ({ key, asset }) => {
+            const path = '/src/services/StorageService.ts';
+            const { storage }: typeof import('../src/services/StorageService') = await import(path);
+            if (asset === null) await storage.remove(key);
+            else await storage.save(key, asset);
+        }, { key: `layer_${legacyId}_overlay`, asset });
+        await page.reload();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Archive', exact: true }).click();
+    }
+
+    const downloads: string[] = [];
+    const pageFetches: string[] = [];
+    page.on('download', (download) => downloads.push(download.suggestedFilename()));
+    page.on('request', (request) => {
+        if (request.resourceType() === 'fetch' && request.url() === page.url()) pageFetches.push(request.url());
+    });
+    await page.route('**/failed-layer', (route) => route.fulfill({ status: 404, contentType: 'image/png', body: expected }));
+    await page.route('**/invalid-layer', (route) => route.fulfill({ contentType: 'image/png', body: '<!doctype html>' }));
+    await page.route('**/truncated-layer', (route) => route.fulfill({ contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff]) }));
+    for (const asset of [null, '/failed-layer', '/invalid-layer', '/truncated-layer']) {
+        await setOverlay(asset);
+        await editorButton(page, `Select image: ${legacyArtwork}`).click();
+        await editorButton(page, 'Download as ZIP').click();
+        await expect(page.getByRole('alert')).toContainText('Overlay');
+        await expect(page.getByRole('alert')).toContainText(legacyArtwork);
+        expect(pageFetches).toEqual([]);
+        expect(downloads).toEqual([]);
+        await page.screenshot({ path: testInfo.outputPath(`${asset?.slice(1) ?? 'missing-layer'}.png`) });
+    }
+
+    await setOverlay(`data:image/png;base64,${expected.toString('base64')}`);
+    const exported = await downloadArchiveZip(page, testInfo.outputPath('repaired.zip'), legacyArtwork);
+    const zip = await JSZip.loadAsync(exported);
+    const actual = await zip.file(file)!.async('nodebuffer');
+    const { width, height, maxChannelDelta } = await inspectPixels(page, actual, { x: 0, y: 0, width: 34, height: 30 }, { comparison: expected });
+    expect(maxChannelDelta).toBe(0);
+    expect(downloads).toHaveLength(1);
+    await writeFile(testInfo.outputPath('repaired-layer-comparison.json'), JSON.stringify({ width, height, maxChannelDelta }, null, 2));
+});

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { blockExternalRequests } from './fixtures/isolatedRoutes';
 import { OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL } from '../src/utils/openaiModels';
 
 const imageUrl = `data:image/png;base64,${readFileSync(new URL('./fixtures/four-colors.png', import.meta.url)).toString('base64')}`;
 
 test.beforeEach(async ({ page, context, baseURL }) => {
-    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    await blockExternalRequests(context, baseURL);
     await page.goto('/');
     await page.evaluate(async ({ url, model }) => {
         const archivePath = '/src/archive/ArchiveStore.ts';
@@ -26,6 +27,37 @@ test.beforeEach(async ({ page, context, baseURL }) => {
     await page.reload();
 });
 
+test('Archive cannot replace a batch that failed to restore and checks it again after reload', async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+            if (key === 'generate_current_batch' && !sessionStorage.getItem('reads-restored')) {
+                throw new Error('Temporary read failure');
+            }
+            return get.call(this, key);
+        };
+    });
+    await page.reload();
+    const error = page.getByRole('dialog', { name: 'Generate error' });
+    await expect(error).toContainText('Could not restore the saved generation results');
+    await error.getByRole('button', { name: 'Close' }).click();
+    await page.evaluate(() => sessionStorage.setItem('reads-restored', '1'));
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    const load = async () => {
+        await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+        await page.getByRole('button', { name: 'Open image: Image A' }).click();
+        await page.getByRole('button', { name: 'Create Similar' }).click();
+    };
+    await load();
+    await expect(page.getByRole('alert')).toContainText('Reload');
+    await page.reload();
+    await load();
+    await page.getByRole('button', { name: 'Keep results' }).click();
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Save to Archive', exact: true })).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath('recovered-results.png') });
+});
+
 for (const action of ['Load in Editor', 'Fork from this step']) {
     test(`Editor ${action} keeps its selected parent across Generate replay and reload`, async ({ page }, testInfo) => {
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
@@ -36,7 +68,9 @@ for (const action of ['Load in Editor', 'Fork from this step']) {
         await expect(page.locator('.editor-container')).toBeVisible();
         await nav.getByRole('button', { name: 'Archive', exact: true }).click();
         await page.getByRole('button', { name: 'Open image: Image B', exact: true }).click();
-        await dialog.getByRole('button', { name: 'Load in Generate', exact: true }).click();
+        const replay = action === 'Load in Editor' ? 'Load in Generate' : 'Fork from this step';
+        await dialog.getByRole('button', { name: replay, exact: true }).click();
+        await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
         await nav.getByRole('button', { name: 'Editor', exact: true }).click();
         await page.reload();
         await page.getByRole('button', { name: 'B&W', exact: true }).click();
@@ -92,6 +126,7 @@ test('intermediate Autopilot replay restores reference bytes and controls in the
     const iteration = dialog.locator('.lineage-entry').filter({ hasText: 'Autopilot Iteration' });
     await expect(iteration.getByText('GPT Image 2.5 Sunburst (retired)', { exact: true })).toBeVisible();
     await iteration.getByRole('button', { name: 'Load in Generate', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     await expect(page.getByLabel('Image model', { exact: true })).toHaveValue(OPENAI_SUNBURST_IMAGE_MODEL);
     await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(1);

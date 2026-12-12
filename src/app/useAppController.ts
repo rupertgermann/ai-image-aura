@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveController } from '../archive/useArchiveController';
-import { recoverArchiveMetadataFromManifests } from '../archive/recoverArchiveMetadata';
-import type { ArchiveImage } from '../db/types';
+import { recoverArchiveMetadataFromManifests, type ArchiveManifestRecoverySummary } from '../archive/recoverArchiveMetadata';
+import { archiveStore } from '../archive/ArchiveStore';
+import type { ArchiveImage, ArchiveImageSummary } from '../db/types';
 import { generateSessionStore, transferSimilarFromArchive } from '../generate-session/GenerateSession';
 import { useAppNotifications } from './useAppNotifications';
 import { useAppPreferences } from './useAppPreferences';
-import { useImageArchive } from '../hooks/useImageArchive';
+import { useArchiveImage, useImageArchive } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { initializeAuraPersistence } from '../db/AuraPersistence';
 import { saveArchiveImage, type EditorSaveContext, type GenerationSaveRequest } from '../archive/saveArchiveImage';
@@ -15,6 +16,20 @@ import { createLineageNavigator } from '../lineage/LineageNavigator';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { browserCompletionNotificationPort, type CompletionNotificationReadiness } from './CompletionNotificationPort';
 import { useLocalImageModels } from './useLocalImageModels';
+
+function recoveryMessage(summary: ArchiveManifestRecoverySummary) {
+    const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    const records = (images: number, steps: number, adjective = '') => [
+        images && count(images, adjective + 'image'), steps && count(steps, adjective + 'history step'),
+    ].filter(Boolean).join(' and ');
+    const restored = records(summary.restoredImages, summary.restoredLineageSteps);
+    const kept = records(summary.conflictingImageIds.length, summary.conflictingStepIds.length, 'local ');
+    const skipped = summary.skippedMissingImageBlobs.length;
+    let message = restored ? `Restored ${restored}.` : 'No records restored.';
+    if (kept) message += ` Kept ${kept}.`;
+    if (skipped) message += ` Skipped ${count(skipped, 'image')} with no local file.`;
+    return message;
+}
 
 export function useAppController() {
     const {
@@ -37,15 +52,24 @@ export function useAppController() {
     const handleArchiveError = useCallback((error: Error, operation: 'load' | 'save' | 'delete') => {
         notifyError(error, `Archive ${operation} failed`);
     }, [notifyError]);
+    const [params] = useState(() => new URLSearchParams(globalThis.location?.search));
+    const archiveManifestUrl = params.get('archiveManifest');
     const { images, loading: archiveLoading, error: archiveError, setFavorite, publishSavedImage, deleteImage, refresh } = useImageArchive({
         onError: handleArchiveError,
+        // A saved Editor selection must open the recovered artwork, never a transient placeholder.
+        loadOnMount: !archiveManifestUrl,
     });
     const [generateTransferKey, setGenerateTransferKey] = useState(0);
-    const [generateBusy, setGenerateBusy] = useState(false);
+    const [generateStatus, setGenerateStatus] = useState<{ busy: boolean; unsaved: boolean | null }>({ busy: true, unsaved: null });
+    const [pendingAction, setPendingAction] = useState<{ perform: () => void | Promise<void>; clear: boolean } | null>(null);
+    const [transferring, setTransferring] = useState(false);
     const [editorBusy, setEditorBusy] = useState(false);
     const [editingImageOverride, setEditingImage] = useState<ArchiveImage | null>(null);
     const [savedEditorImageId, setSavedEditorImageId] = useLocalStorage<string | null>('editor_image_id', null);
-    const editingImage = editingImageOverride ?? images.find((image) => image.id === savedEditorImageId) ?? null;
+    const onLoadError = useCallback((error: Error) => handleArchiveError(error, 'load'), [handleArchiveError]);
+    const restoreId = !editingImageOverride && images.some((image) => image.id === savedEditorImageId) ? savedEditorImageId : null;
+    const restoredImage = useArchiveImage(restoreId, onLoadError);
+    const editingImage = editingImageOverride ?? restoredImage ?? null;
     const [editorLineageSource, setEditorLineageSource] = useLocalStorage<{ archiveImageId: string; stepId: string } | null>('editor_lineage_source', null);
     const [editorReplay, setEditorReplay] = useState<EditorReplay | null>(null);
     const [completionNotificationReadiness, setCompletionNotificationReadiness] = useState<CompletionNotificationReadiness>(
@@ -65,8 +89,6 @@ export function useAppController() {
             return;
         }
 
-        const params = new URLSearchParams(window.location.search);
-        const archiveManifestUrl = params.get('archiveManifest');
         if (!archiveManifestUrl) {
             return;
         }
@@ -92,15 +114,16 @@ export function useAppController() {
                 const summary = await recoverArchiveMetadataFromManifests(archiveManifest, lineageManifest);
 
                 await refresh();
-                addToast(`Recovered metadata for ${summary.restoredImages} archive images`, 'success');
+                addToast(recoveryMessage(summary), summary.restoredImages || summary.restoredLineageSteps ? 'success' : 'info');
                 window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
             } catch (error) {
                 notifyError(error, 'Archive metadata recovery failed');
+                await refresh();
             }
         }
 
         void recover();
-    }, [addToast, notifyError, refresh]);
+    }, [addToast, archiveManifestUrl, notifyError, params, refresh]);
 
     const saveImage = useCallback(async (request: GenerationSaveRequest) => {
         const savedImage = await saveArchiveImage(request);
@@ -126,14 +149,40 @@ export function useAppController() {
     }, [addToast, updateCompletionNotificationsEnabled]);
 
     const deleteImages = useCallback(async (ids: string[]) => {
+        const deletedIds: string[] = [];
         for (const id of ids) {
-            await deleteImage(id);
+            try {
+                await deleteImage(id);
+            } catch (error) {
+                // Keep the single-image retry dialog. The archive reports each bulk failure.
+                if (ids.length === 1) throw error;
+                continue;
+            }
+
+            deletedIds.push(id);
+            if (savedEditorImageId === id) {
+                setEditorBusy(false);
+                setEditingImage(null);
+                setSavedEditorImageId(null);
+                setEditorReplay(null);
+            }
+            if (editorLineageSource?.archiveImageId === id) setEditorLineageSource(null);
+            try {
+                await clearEditorDraft(id);
+            } catch {
+                addToast('Image deleted, but its Editor draft could not be removed.', 'error');
+            }
         }
 
-        addToast(ids.length === 1 ? 'Image deleted permanently' : `${ids.length} images deleted permanently`, 'info');
-    }, [addToast, deleteImage]);
+        if (deletedIds.length < ids.length) {
+            addToast(`Deleted ${deletedIds.length} of ${ids.length} images. The remaining images are still selected.`, 'error');
+        } else {
+            addToast(ids.length === 1 ? 'Image deleted permanently' : `${ids.length} images deleted permanently`, 'info');
+        }
+        return deletedIds;
+    }, [addToast, deleteImage, editorLineageSource, savedEditorImageId, setEditorLineageSource, setSavedEditorImageId]);
 
-    const toggleFavorite = useCallback(async (image: ArchiveImage) => {
+    const toggleFavorite = useCallback(async (image: ArchiveImageSummary) => {
         const nextFavorite = !image.favorite;
         await setFavorite(image.id, nextFavorite);
         addToast(nextFavorite ? 'Added to favorites' : 'Removed from favorites', 'info');
@@ -151,7 +200,7 @@ export function useAppController() {
         changeView('editor');
     }, [addToast, changeView, editorBusy, setEditorLineageSource, setSavedEditorImageId]);
 
-    const handleSaveEditedImage = useCallback(async (updatedUrl: string, context: EditorSaveContext) => {
+    const handleSaveEditedImage = useCallback(async (updatedUrl: string, context: EditorSaveContext, draftRevision = 'legacy') => {
         if (!editingImage) {
             return;
         }
@@ -168,10 +217,21 @@ export function useAppController() {
         setEditorLineageSource(null);
 
         if (savedImage.id !== editingImage.id) {
+            // The original may have been deleted in another tab while this draft was open.
+            await refresh();
             addToast('Image saved as a copy', 'success');
         } else {
-            await clearEditorDraft(editingImage.id);
             addToast('Changes saved', 'success');
+            const imageId = savedImage.id;
+            const cleanup = () => {
+                void clearEditorDraft(imageId, draftRevision).catch(() => {
+                    addToast('Your image is saved, but its Editor draft could not be removed.', 'error', {
+                        label: 'Retry cleanup',
+                        onClick: cleanup,
+                    });
+                });
+            };
+            cleanup();
         }
 
         changeView('archive');
@@ -179,47 +239,54 @@ export function useAppController() {
         setEditingImage(null);
         setSavedEditorImageId(null);
         setEditorReplay(null);
-    }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, setEditorLineageSource, setSavedEditorImageId]);
+    }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, refresh, setEditorLineageSource, setSavedEditorImageId]);
 
-    const createSimilar = useCallback(async (image: ArchiveImage) => {
-        if (generateBusy) {
-            addToast('Wait for the current generation to finish before loading another image.', 'info');
+    const replaceResults = useCallback((perform: () => void | Promise<void>, clear = false) => {
+        if (generateStatus.unsaved === null) {
+            addToast('Could not check your saved results. Reload before replacing them.', 'error');
             return;
         }
-        try {
-            await transferSimilarFromArchive(image, generateSessionStore, lineageStore);
-            setGenerateTransferKey((key) => key + 1);
-            changeView('generate');
-            addToast('Settings & references transferred', 'info');
-        } catch (error) {
-            notifyError(error, 'Failed to transfer image settings');
+        if (generateStatus.unsaved) {
+            setPendingAction({ perform, clear });
+            return;
         }
-    }, [addToast, changeView, generateBusy, notifyError]);
+        return perform();
+    }, [addToast, generateStatus.unsaved]);
 
     const lineageNavigator = useMemo(() => createLineageNavigator({
         lineageStore,
         sessionStore: generateSessionStore,
-        findImage: (archiveImageId) => images.find((entry) => entry.id === archiveImageId) ?? null,
-    }), [images]);
+        findImage: (id) => archiveStore.get(id),
+    }), []);
 
-    const replayGenerateFromLineageStep = useCallback(async (stepId: string) => {
-        if (generateBusy) {
-            addToast('Wait for the current generation to finish before replaying a step.', 'info');
+    const requestGenerateTransfer = useCallback((source: ArchiveImage | string) => {
+        if (generateStatus.busy) {
+            addToast('Wait for the current generation to finish before loading another image.', 'info');
             return;
         }
-        try {
-            const outcome = await lineageNavigator.replayIntoGenerate(stepId);
-            if (outcome.status === 'unavailable') {
-                notifyError(new Error(outcome.reason), 'Replay unavailable');
-                return;
+        return replaceResults(async () => {
+            setTransferring(true);
+            try {
+                if (typeof source === 'string') {
+                    const outcome = await lineageNavigator.replayIntoGenerate(source);
+                    if (outcome.status === 'unavailable') {
+                        notifyError(new Error(outcome.reason), 'Replay unavailable');
+                        return;
+                    }
+                    addToast('Lineage step loaded into Generate', 'info');
+                } else {
+                    await transferSimilarFromArchive(source, generateSessionStore, lineageStore);
+                    addToast('Settings & references transferred', 'info');
+                }
+                setGenerateTransferKey((key) => key + 1);
+                changeView('generate');
+            } catch (error) {
+                notifyError(error, typeof source === 'string' ? 'Failed to replay lineage step' : 'Failed to transfer image settings');
+            } finally {
+                setTransferring(false);
             }
-            setGenerateTransferKey((key) => key + 1);
-            changeView('generate');
-            addToast('Lineage step loaded into Generate', 'info');
-        } catch (error) {
-            notifyError(error, 'Failed to replay lineage step');
-        }
-    }, [addToast, changeView, generateBusy, lineageNavigator, notifyError]);
+        });
+    }, [addToast, changeView, generateStatus.busy, lineageNavigator, notifyError, replaceResults]);
 
     const replayEditorFromLineageStep = useCallback(async (stepId: string) => {
         if (editorBusy) {
@@ -244,6 +311,7 @@ export function useAppController() {
     }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, setEditorLineageSource, setSavedEditorImageId]);
 
     const forkFromLineageStep = useCallback(async (stepId: string) => {
+        setTransferring(true);
         try {
             const outcome = await lineageNavigator.fork(stepId);
             if (outcome.status === 'unavailable') {
@@ -251,7 +319,7 @@ export function useAppController() {
                 return;
             }
             if (outcome.destination === 'generate') {
-                await replayGenerateFromLineageStep(stepId);
+                await requestGenerateTransfer(stepId);
                 return;
             }
             if (editorBusy) {
@@ -266,14 +334,18 @@ export function useAppController() {
             addToast('Next Editor save will branch from this lineage step', 'info');
         } catch (error) {
             notifyError(error, 'Failed to fork from lineage step');
+        } finally {
+            setTransferring(false);
         }
-    }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, replayGenerateFromLineageStep, setEditorLineageSource, setSavedEditorImageId]);
+    }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, requestGenerateTransfer, setEditorLineageSource, setSavedEditorImageId]);
 
     const archiveController = useArchiveController({
+        active: currentView === 'archive',
         images,
+        onLoadError,
         onDeleteImages: deleteImages,
         onEditImage: editImage,
-        onCreateSimilar: createSimilar,
+        onCreateSimilar: requestGenerateTransfer,
     });
 
     return {
@@ -283,12 +355,24 @@ export function useAppController() {
         archiveController,
         changeView,
         removeToast,
-        replayGenerateFromLineageStep,
+        replayGenerateFromLineageStep: requestGenerateTransfer,
+        transferring,
+        unsavedResultsProps: {
+            isOpen: pendingAction !== null,
+            title: pendingAction?.clear ? 'Clear unsaved results?' : 'Replace unsaved results?',
+            confirmText: pendingAction?.clear ? 'Clear results' : 'Continue',
+            onCancel: () => setPendingAction(null),
+            onConfirm: async () => {
+                await pendingAction?.perform();
+                setPendingAction(null);
+            },
+        },
         replayEditorFromLineageStep,
         forkFromLineageStep,
         generateViewProps: {
             isActive: currentView === 'generate',
-            onBusyChange: setGenerateBusy,
+            onStatusChange: setGenerateStatus,
+            onReplaceResults: replaceResults,
             onOpenSettings: () => changeView('settings'),
             getProviderCredential: getCredential,
             localReasoning,
@@ -311,7 +395,8 @@ export function useAppController() {
             onOpenGenerate: () => changeView('generate'),
             selectedIds: archiveController.selectedIds,
             onDeleteImage: (id: string) => archiveController.requestDelete([id]),
-            onEditImage: archiveController.editImage,
+            onEditImage: (image: ArchiveImageSummary) => archiveController.openImage(image, true),
+            onLoadError,
             onOpenImage: archiveController.openImage,
             onToggleFavorite: toggleFavorite,
             onToggleSelection: archiveController.toggleSelection,

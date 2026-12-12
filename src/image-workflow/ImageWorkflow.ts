@@ -12,7 +12,7 @@ import { buildImageCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
-import type { DecomposeImageInput, DecomposeImageResult } from '../local-images/LocalNativeJobs';
+import type { DecomposeImageInput, DecomposeImageResult, NativeJobControl } from '../local-images/LocalNativeJobs';
 
 export type { ImageProvider, ImageProviderRegistry } from './ImageProvider';
 export type { LocalImageOptions, LocalImageReplay, LocalImageRun } from '../local-images/LocalImageRun';
@@ -33,6 +33,7 @@ export type GenerateImageSettings = ImageModelSelection & LocalWorkflowSettings 
 };
 
 export type GenerateImageInput = GenerateImageSettings & {
+    nativeJob?: NativeJobControl;
     credential: string;
     prompt: string;
 };
@@ -116,6 +117,7 @@ export function createImageWorkflow(
                             options: input.localOptions,
                             replay: input.localReplay,
                             reasoning: input.localReasoning,
+                            nativeJob: input.nativeJob,
                         },
                     } : {}),
                     ...(onPartialImage ? { onPartialImage } : {}),

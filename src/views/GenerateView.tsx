@@ -1,12 +1,11 @@
 import type { GenerationSaveRequest } from '../archive/saveArchiveImage';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Loader2, Download, Archive, Trash2, Upload, X, ImagePlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ArchiveImage } from '../db/types';
 import { generateSessionStore, getActiveGenerateModel, getImageModelDraftKey, useGenerateDraft, type GenerateDraft } from '../generate-session/GenerateSession';
 import { addGeneratedResultAsReferenceFromAction, useGenerateController, type GenerateResultSlot } from '../generate-session/useGenerateController';
 import { getImageFilesFromClipboard } from '../references/clipboard';
 import { useReferenceImageCollection } from '../references/useReferenceImageCollection';
-import ConfirmModal from '../components/ConfirmModal';
 import Modal from '../components/Modal';
 import ReferenceImageModal from '../components/ReferenceImageModal';
 import PaletteSelect from '../components/PaletteSelect';
@@ -53,7 +52,8 @@ import {
 
 interface GenerateViewProps {
     isActive?: boolean;
-    onBusyChange: (busy: boolean) => void;
+    onStatusChange: (status: { busy: boolean; unsaved: boolean | null }) => void;
+    onReplaceResults: (perform: () => void, clear: boolean) => void;
     onOpenSettings: () => void;
     getProviderCredential: (provider: Provider) => string | null;
     localReasoning: LocalReasoningConfig | null;
@@ -120,7 +120,8 @@ const Select = ({ label, value, options, onChange, className, disabled }: {
 
 const GenerateView: React.FC<GenerateViewProps> = ({
     isActive = true,
-    onBusyChange,
+    onStatusChange,
+    onReplaceResults,
     onOpenSettings,
     getProviderCredential,
     localReasoning,
@@ -130,9 +131,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     completionNotificationPort,
     isDocumentHidden,
 }) => {
-    const [draft, setDraft] = useGenerateDraft();
+    const [draft, setDraft, draftSaveFailed] = useGenerateDraft();
     const previewRef = useRef<HTMLElement>(null);
-    const [pendingAction, setPendingAction] = useState<'generate' | 'autopilot' | 'clear' | null>(null);
     const [mode, setMode] = useLocalStorage<'single-shot' | 'autopilot'>('generate_mode', 'single-shot');
     const [goal, setGoal] = useLocalStorage('generate_autopilot_goal', '');
     const [maxIterations, setMaxIterations] = useLocalStorage('generate_autopilot_max_iterations', DEFAULT_AUTOPILOT_MAX_ITERATIONS);
@@ -185,6 +185,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         if (!referencesEdited.current) replaceWithDataUrls(dataUrls);
     }, [replaceWithDataUrls]);
     const {
+        restoreStatus,
         currentResult,
         currentPartialResult,
         currentBatchResults,
@@ -200,6 +201,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         translateGoal,
         updateDraft,
         generate,
+        stopGeneration,
+        generationNotice,
         runAutopilot,
         cancelAutopilot,
         save,
@@ -224,7 +227,6 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         isDocumentHidden,
     });
     const latestAutopilotIteration = autopilotPreview?.iterations.at(-1);
-    useEffect(() => { onBusyChange(loading || saving || translatingGoal); }, [loading, saving, translatingGoal, onBusyChange]);
 
     const handleNextReference = () => {
         if (viewingReferenceIndex === null) return;
@@ -334,15 +336,25 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const activeModelControls: Record<string, string | number> = { ...getActiveGenerateModel(draft).controls };
     const successfulBatchResults = currentBatchResults.filter((result) => result.status === 'success');
     const hasUnsavedSuccessfulBatchResults = successfulBatchResults.some((result) => !result.isSaved);
-    const requestAction = (action: 'generate' | 'autopilot' | 'clear') => {
-        if (hasUnsavedSuccessfulBatchResults) {
-            setPendingAction(action);
-        } else {
-            performAction(action);
-        }
-    };
-    const performAction = (action: 'generate' | 'autopilot' | 'clear') => {
-        setPendingAction(null);
+    const [referenceSaveFailed, setReferenceSaveFailed] = useState(false);
+    const persistSelectedReferences = useEffectEvent(() => {
+        if (!referencesEdited.current || !hasUnsavedSuccessfulBatchResults) return;
+        void generateSessionStore.saveDraftReferences(referenceCollection.serialize).then(
+            () => setReferenceSaveFailed(false),
+            () => setReferenceSaveFailed(true),
+        );
+    });
+    useEffect(() => {
+        persistSelectedReferences();
+    }, [referenceImages]);
+
+    const busy = loading || saving || translatingGoal || restoreStatus === 'pending';
+    const unsaved = restoreStatus === 'failed' ? null : hasUnsavedSuccessfulBatchResults;
+    useLayoutEffect(() => {
+        onStatusChange({ busy, unsaved });
+    }, [busy, unsaved, onStatusChange]);
+
+    const requestAction = (action: 'generate' | 'autopilot' | 'clear') => onReplaceResults(() => {
         if (action === 'autopilot') {
             setShowCostDisclosure(true);
             return;
@@ -350,7 +362,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
         setAutopilotNotice(null);
         if (action === 'generate') void generate();
         else void clear();
-    };
+    }, action === 'clear');
     const showBatchGrid = currentBatchResults.length > 1 || currentBatchResults.some((result) => result.status === 'failed');
     const singleResultSlot = !showBatchGrid ? successfulBatchResults[0] : null;
     const requestedParameters = getRequestedGenerateParameters(currentRunDraft ?? draft);
@@ -451,6 +463,11 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             onChange={(e) => updateDraft({ prompt: e.target.value })}
                             className="prompt-input"
                         />
+                        {(draftSaveFailed || referenceSaveFailed) && (
+                            <p role="alert" className="info-message">
+                                Couldn’t save this draft in your browser. You may lose recent changes if you reload.
+                            </p>
+                        )}
                         {isAutopilotMode && (
                             <p className="field-relationship-note">
                                 Autopilot uses this prompt for the first image. Create starting prompt is optional.
@@ -735,6 +752,9 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         </button>
                     )}
 
+                    {stopGeneration && <button className="btn-ghost" onClick={stopGeneration}>Stop generation</button>}
+                    {generationNotice && <div role="status" className="info-message">{generationNotice}</div>}
+
                     {currentBatchResults.length > 0 && !loading && <button className="btn-text-link jump-to-results" onClick={() => previewRef.current?.scrollIntoView({ block: 'start' })}>View {successfulBatchResults.length === 1 ? 'result' : 'results'} ↓</button>}
 
                     <Presence>{isAutopilotMode && autopilotPreview && (
@@ -916,16 +936,6 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                     )}</Presence>
                 </section>
             </div>
-
-            <ConfirmModal
-                isOpen={pendingAction !== null}
-                title={pendingAction === 'clear' ? 'Clear unsaved results?' : 'Replace unsaved results?'}
-                message="These images have not been saved to your archive. Save or download them first if you want to keep them."
-                confirmText={pendingAction === 'clear' ? 'Clear results' : 'Continue'}
-                cancelText="Keep results"
-                onCancel={() => setPendingAction(null)}
-                onConfirm={() => { if (pendingAction) performAction(pendingAction); }}
-            />
 
             {error && <Modal label="Generate error" onClose={dismissError}>
                 <div className="modal-content confirm-dialog generate-error-dialog">

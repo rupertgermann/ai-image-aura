@@ -101,3 +101,5 @@ env -u AURA_E2E_OPENAI_API_KEY_FILE \
 ```
 
 The local artifact links refer to temporary run directories. The committed browser cases preserve the requests and assertions. [Local model browser cases](https://github.com/rupertgermann/ai-image-aura/blob/bcc3ba92b221b2dc73725fc546027a123afad009/e2e/local-image-models.spec.ts) · [Earlier isolated generation verification](generation-verification.md) · [Editor painted-mask verification](editor-painted-masks.md)
+
+On 2026-12-12, `rupertgermann/ai-image-aura@f2dc6ea` added [native Single Shot cancellation](archive-replay-audit.md#save-and-run-outcomes-on-2026-12-12). The [browser checks](../../e2e/local-image-models.spec.ts) simulated stalled jobs and, at `rupertgermann/ai-image-aura@0d638bf`, [stalled discovery](archive-replay-audit.md#review-corrections-on-2026-12-12).

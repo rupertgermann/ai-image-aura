@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { expect, test, type BrowserContext, type Page, type Request, type TestInfo } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
 import { parseArchiveManifest, parseLineageManifest } from '../src/archive/ArchiveManifest';
 import { parseLocalRunInputAssets } from '../src/lineage/localRunInputs';
@@ -290,6 +290,154 @@ test('Settings discovers local operations and prompt-only models keep references
     await attachRequests(testInfo, { generations, edits });
 });
 
+async function openNativeGeneration(context: BrowserContext, page: Page, baseURL?: string) {
+    const unexpected = await routeLocalDiscovery(context, baseURL, { directMoss: true });
+    await configureImageServer(page);
+    await openView(page, 'Generate');
+    await page.getByLabel('Image model', { exact: true }).selectOption(MOSS_IMAGE_SFT_IMAGE_MODEL);
+    await page.getByRole('combobox', { name: 'Prompt mode', exact: true }).selectOption({ label: 'Layout JSON' });
+    await page.getByLabel('JSON prompt', { exact: true }).fill(JSON.stringify({
+        bbox_format: 'yxyx', bbox_coord_space: 'abs_centralized', summary: { caption: 'A bicycle poster' },
+        items: [{ label: 'object', caption: 'A red bicycle', bbox: [-100, -300, 450, 300] }],
+    }));
+    return {
+        unexpected,
+        generate: page.getByRole('button', { name: 'Generate image', exact: true }),
+        stop: page.getByRole('button', { name: 'Stop generation', exact: true }),
+        result: page.getByRole('img', { name: 'Generated result', exact: true }),
+    };
+}
+
+async function mockNativeJobs(context: BrowserContext, respond: (path: string, route: Route) => Promise<void>) {
+    const requests: string[] = [];
+    const api = `${imageOrigin}/sdcpp/v1/`;
+    await context.route(`${api}**`, (route) => {
+        const path = route.request().url().slice(api.length);
+        requests.push(`${route.request().method()} ${path}`);
+        return respond(path, route);
+    });
+    return requests;
+}
+
+function completedJob(b64_json: string) {
+    return { status: 'completed', result: { images: [{ index: 0, b64_json }] } };
+}
+
+test('Single Shot stops a queued native job, keeps the previous result and allows slow inference', async ({ context, page, baseURL }, testInfo) => {
+    await page.clock.install();
+    const { unexpected, generate, stop, result } = await openNativeGeneration(context, page, baseURL);
+    const nextImage = await makePng(page, { width: 128, height: 128, color: 'blue' });
+    const jobs = ['first', 'queued', 'slow'];
+    const requests = await mockNativeJobs(context, async (path, route) => {
+        if (path === 'img_gen') return route.fulfill({ headers: cors, json: { id: jobs.shift() } });
+        if (path === 'jobs/queued') return route.fulfill({ headers: cors, json: { status: 'queued' } });
+        if (path === 'jobs/queued/cancel') return route.fulfill({ headers: cors, json: { status: 'cancelled' } });
+        if (path === 'jobs/slow' && requests.filter((call) => call === 'GET jobs/slow').length < 4) {
+            // Each response arrives in time even though inference takes a full minute.
+            await page.clock.fastForward(20_000);
+            return route.fulfill({ headers: cors, json: { status: 'generating' } });
+        }
+        return route.fulfill({ headers: cors, json: completedJob(path === 'jobs/first' ? fourColors : nextImage) });
+    });
+
+    await generate.click();
+    await saveResult(page);
+    await generate.click();
+    await expect.poll(() => requests.filter((call) => call === 'GET jobs/queued').length).toBeGreaterThanOrEqual(2);
+    await expect(stop).toBeVisible();
+    await stop.click();
+    await expect(page.getByRole('status').filter({ hasText: 'Generation cancelled' })).toBeVisible();
+    await expect(result).toHaveAttribute('src', pngUrl(fourColors));
+    await generate.click();
+    await expect(result).toHaveAttribute('src', pngUrl(nextImage));
+    expect(requests.filter((call) => call.endsWith('/cancel'))).toEqual(['POST jobs/queued/cancel']);
+    expect(requests.slice(requests.indexOf('POST jobs/queued/cancel'))).not.toContain('GET jobs/queued');
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
+});
+
+test('Single Shot stops a stalled native job before or after acknowledgement and ignores late results', async ({ context, page, baseURL }, testInfo) => {
+    const { unexpected, generate, stop, result } = await openNativeGeneration(context, page, baseURL);
+    const nextImage = await makePng(page, { width: 128, height: 128, color: 'green' });
+    const jobs = ['stalled', 'late', 'retry'];
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => { release = resolve; });
+    const requests = await mockNativeJobs(context, async (path, route) => {
+        if (path === 'img_gen') {
+            const id = jobs.shift();
+            if (id === 'late') await stalled;
+            return route.fulfill({ headers: cors, json: { id } });
+        }
+        if (path === 'jobs/stalled/cancel') return route.fulfill({ headers: cors, status: 404 });
+        if (path === 'jobs/late/cancel') return route.fulfill({ headers: cors, json: { status: 'cancelled' } });
+        if (path === 'jobs/stalled') await stalled;
+        return route.fulfill({ headers: cors, json: completedJob(path === 'jobs/retry' ? nextImage : fourColors) });
+    });
+
+    await generate.click();
+    await expect.poll(() => requests).toContain('GET jobs/stalled');
+    await stop.click();
+    await expect.poll(() => requests).toContain('POST jobs/stalled/cancel');
+    await expect(page.getByRole('status').filter({ hasText: /has not confirmed cancellation/ })).toBeVisible();
+    await generate.click();
+    await expect.poll(() => requests.filter((call) => call === 'POST img_gen').length).toBe(2);
+    await stop.click();
+    await expect(page.getByRole('status').filter({ hasText: /has not confirmed cancellation/ })).toBeVisible();
+    await generate.click();
+    await expect(result).toHaveAttribute('src', pngUrl(nextImage));
+    release();
+    await expect.poll(() => requests).toContain('POST jobs/late/cancel');
+    await saveResult(page);
+    await expect(result).toHaveAttribute('src', pngUrl(nextImage));
+    await expect(page.getByText('Generation cancelled.')).toHaveCount(0);
+    expect(requests).not.toContain('GET jobs/late');
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
+});
+
+test('Single Shot recovers when model discovery stalls before a native job', async ({ context, page, baseURL }, testInfo) => {
+    await page.clock.install();
+    const { unexpected, generate, result } = await openNativeGeneration(context, page, baseURL);
+    await expect(generate).toBeEnabled();
+    const requests = await mockNativeJobs(context, async (path, route) => route.fulfill({
+        headers: cors, json: path === 'img_gen' ? { id: 'retry' } : completedJob(fourColors),
+    }));
+    const models = `${imageOrigin}/v1/models`;
+    await context.route(models, () => {}, { times: 1 });
+    const waiting = page.waitForRequest(models);
+    await generate.click();
+    await waiting;
+    await page.clock.fastForward(180_000);
+    const dialog = page.getByRole('dialog', { name: 'Generate error', exact: true });
+    await expect(dialog.getByRole('alert')).toContainText(/could not reach|timed out/i);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    expect(requests).toEqual([]);
+    await generate.click();
+    await expect(result).toHaveAttribute('src', pngUrl(fourColors));
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
+});
+
+test('Single Shot times out an unanswered native job request and explains unconfirmed cancellation', async ({ context, page, baseURL }, testInfo) => {
+    await page.clock.install();
+    const { unexpected, generate } = await openNativeGeneration(context, page, baseURL);
+    const requests = await mockNativeJobs(context, async (path, route) => {
+        if (path === 'img_gen') return route.fulfill({ headers: cors, json: { id: 'timeout' } });
+        if (path === 'jobs/timeout/cancel') return route.fulfill({ headers: cors, status: 503 });
+        // Leave the status request unanswered.
+    });
+    await generate.click();
+    await expect.poll(() => requests).toContain('GET jobs/timeout');
+    await page.clock.fastForward(180_000);
+    const dialog = page.getByRole('dialog', { name: 'Generate error', exact: true });
+    await expect(dialog.getByRole('alert')).toContainText(/timed out.*did not confirm cancellation/i);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(generate).toBeEnabled();
+    expect(requests).toContain('POST jobs/timeout/cancel');
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('jobs.json'), JSON.stringify(requests, null, 2));
+});
+
 test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with the submitted seed', async ({ context, page, baseURL }, testInfo) => {
     const unexpected = await routeLocalDiscovery(context, baseURL, { directMoss: true });
     const jobs = await runNativeFixture(context, null, () => [
@@ -521,6 +669,7 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     expect(await Promise.all(image.references.map(({ fileName }) => readZipFile(zip, fileName).async('base64')))).toEqual([portrait, fourColors]);
     await page.getByRole('button', { name: /^Open image:/ }).click();
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     const generate = page.getByRole('button', { name: 'Generate image', exact: true });
     await generate.click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();

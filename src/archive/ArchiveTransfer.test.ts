@@ -12,6 +12,9 @@ import { createLineageStore, type LineageMetadataPort, type LineageStep, type Li
 import { OPENAI_IMAGE_MODEL, OPENAI_RESPONSES_MODEL } from '../utils/openaiModels';
 import type { EditorLineageMetadata, EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 
+const blackPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+const whitePixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==';
+
 class InMemoryLineageMetadataPort implements LineageMetadataPort {
     private readonly steps = new Map<string, LineageStep>();
 
@@ -96,9 +99,11 @@ describe('ArchiveTransfer', () => {
             serializeReferences: async () => [],
             saveImage: (request) => saveArchiveImage(request, {
                 archive: {
-                    get: async (id) => sourceArchive.images.get(id) ?? null,
-                    save: sourceArchive.save.bind(sourceArchive),
-                    remove: async (id) => { sourceArchive.images.delete(id); },
+                    withImageWrite: (id, write) => write({
+                        get: () => sourceArchive.get(id),
+                        save: sourceArchive.save.bind(sourceArchive),
+                        remove: async () => { sourceArchive.images.delete(id); },
+                    }),
                 },
                 lineage: sourceLineage,
             }),
@@ -434,8 +439,8 @@ describe('ArchiveTransfer', () => {
         const imported = archiveStore.images.get('layered-image');
         expect(imported?.layerStack?.adjustments).toEqual(adjustments);
         expect(imported?.layerStack?.layers.map((layer) => [layer.id, isRasterLayer(layer) && layer.assetUrl])).toEqual([
-            ['base', 'data:image/png;base64,aaaa'],
-            ['upload', 'data:image/png;base64,bBBB'],
+            ['base', blackPixel],
+            ['upload', whitePixel],
         ]);
     });
 
@@ -616,7 +621,7 @@ function createLayeredImage(): ArchiveImage {
                     id: 'base',
                     name: 'Base',
                     kind: 'base',
-                    assetUrl: 'data:image/png;base64,aaaa',
+                    assetUrl: blackPixel,
                     x: 0,
                     y: 0,
                     width: 1024,
@@ -631,7 +636,7 @@ function createLayeredImage(): ArchiveImage {
                     id: 'upload',
                     name: 'Upload',
                     kind: 'uploaded',
-                    assetUrl: 'data:image/png;base64,bBBB',
+                    assetUrl: whitePixel,
                     x: 200,
                     y: 200,
                     width: 400,

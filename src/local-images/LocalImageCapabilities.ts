@@ -149,7 +149,7 @@ export function identifyNativeCheckpoint(value: unknown): LocalImageModelSlug | 
 
 async function inspectLocalImageServer(url: string, fetchImpl: typeof fetch) {
     const serverUrl = url.replace(/\/+$/, '');
-    const result = await readModelList(serverUrl, (input) => fetchImpl(input, { credentials: 'omit', redirect: 'error' }));
+    const result = await readModelList(serverUrl, fetchImpl);
     if (result.status !== 'connected') return result;
 
     const needDirectNative = !result.entries.some(({ id }) => isLocalImageModelSlug(id));
@@ -164,15 +164,11 @@ async function readModelList(serverUrl: string, fetchImpl: typeof fetch): Promis
     status: 'connected';
     entries: ListedLocalModel[];
 } | LocalServerConnectionError> {
-    let response: Response;
-    try {
-        response = await fetchImpl(`${serverUrl}/v1/models`);
-    } catch {
-        return { status: 'unreachable', url: serverUrl };
-    }
+    const result = await readDiscoveryResponse(`${serverUrl}/v1/models`, fetchImpl);
+    if (!result) return { status: 'unreachable', url: serverUrl };
+    const { response, body } = result;
     if (!response.ok) return { status: 'http-error', httpStatus: response.status };
 
-    const body: unknown = await response.json().catch(() => null);
     const entries = isRecord(body) && Array.isArray(body.data) ? body.data.flatMap((item: unknown): ListedLocalModel[] => {
         if (!isRecord(item) || typeof item.id !== 'string' || !item.id.trim()) return [];
         const swap = isRecord(item.meta) && isRecord(item.meta.llamaswap) ? item.meta.llamaswap : null;
@@ -240,9 +236,22 @@ function parseNativeRoute(value: unknown, routing: LocalImageModelRoute['routing
     });
 }
 
+async function readDiscoveryResponse(url: string, fetchImpl: typeof fetch) {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 30_000);
+    try {
+        const response = await fetchImpl(url, { credentials: 'omit', redirect: 'error', signal: deadline.signal });
+        const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+        return deadline.signal.aborted ? null : { response, body };
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function readLocalJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
-    const response = await fetchImpl(url, { credentials: 'omit', redirect: 'error' }).catch(() => null);
-    return response?.ok ? response.json().catch(() => null) : null;
+    return (await readDiscoveryResponse(url, fetchImpl))?.body ?? null;
 }
 
 function readText(record: Record<string, unknown> | undefined, field: string) {

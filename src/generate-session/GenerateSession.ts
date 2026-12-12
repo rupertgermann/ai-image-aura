@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { ActualImageParameters, ApiCostLedger, ArchiveImage } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { LineageStore } from '../lineage/LineageStore';
@@ -41,6 +41,7 @@ const GENERATE_DRAFT_KEY = 'aura_generate_draft';
 const GENERATE_CURRENT_RESULT_KEY = 'generate_current_result';
 const GENERATE_CURRENT_RESULT_REFERENCES_KEY = 'generate_current_result_references';
 const GENERATE_CURRENT_BATCH_KEY = 'generate_current_batch';
+const GENERATE_DRAFT_REFERENCES_KEY = 'generate_draft_references';
 const GENERATE_TRANSFERRED_REFERENCES_KEY = 'generate_transferred_references';
 const GENERATE_LINEAGE_SOURCE_KEY = 'generate_lineage_source';
 
@@ -99,6 +100,7 @@ export type GenerateResultSlot =
 export interface GenerateBatchSnapshot {
     results: GenerateResultSlot[];
     references: string[] | null;
+    draftReferences?: string[];
     draft: GenerateRunDraft | null;
     lineageSource: GenerateLineageSource | null;
 }
@@ -118,7 +120,8 @@ export interface GenerateSessionStore {
     saveLineageSource(source: GenerateLineageSource): void;
     clearLineageSource(): void;
     loadCurrentBatch(): Promise<GenerateBatchSnapshot | null>;
-    saveCurrentBatch(batch: GenerateBatchSnapshot): Promise<void>;
+    saveCurrentBatch(batch: GenerateBatchSnapshot, update?: 'new' | 'saved-slots'): Promise<void>;
+    saveDraftReferences(serialize: () => Promise<string[]>): Promise<void>;
     clearCurrentResult(): Promise<void>;
     consumeTransferredReferences(): Promise<string[]>;
 }
@@ -144,7 +147,7 @@ export const DEFAULT_GENERATE_DRAFT: GenerateDraft = {
 class LocalGenerateSessionStore implements GenerateSessionStore {
     private readonly blobStorage: StorageProvider;
     private readonly localStorage: Storage;
-    private transferQueue: Promise<void> = Promise.resolve();
+    private writeQueue: Promise<void> = Promise.resolve();
 
     constructor(blobStorage: StorageProvider, localStorage: Storage) {
         this.blobStorage = blobStorage;
@@ -206,16 +209,26 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
 
     transfer(input: GenerateSessionTransfer): Promise<void> {
         const snapshot = structuredClone(input);
-        const transfer = this.transferQueue.then(() => this.performTransfer(snapshot));
-        this.transferQueue = transfer.catch(() => undefined);
-        return transfer;
+        return this.enqueueWrite(() => this.performTransfer(snapshot));
+    }
+
+    private enqueueWrite(operation: () => Promise<void>): Promise<void> {
+        const write = this.writeQueue.then(operation);
+        this.writeQueue = write.catch(() => undefined);
+        return write;
+    }
+
+    saveDraftReferences(serialize: () => Promise<string[]>): Promise<void> {
+        return this.enqueueWrite(async () => {
+            await this.blobStorage.save(GENERATE_DRAFT_REFERENCES_KEY, JSON.stringify(await serialize()));
+        });
     }
 
     private async performTransfer({ draft, references, lineageSource }: GenerateSessionTransfer): Promise<void> {
         const localSnapshot = [GENERATE_DRAFT_KEY, GENERATE_LINEAGE_SOURCE_KEY, ...Object.values(LEGACY_KEYS)]
             .map((key) => ({ key, value: this.localStorage.getItem(key) }));
         const blobSnapshot = await Promise.all([
-            GENERATE_CURRENT_BATCH_KEY, GENERATE_CURRENT_RESULT_KEY,
+            GENERATE_CURRENT_BATCH_KEY, GENERATE_CURRENT_RESULT_KEY, GENERATE_DRAFT_REFERENCES_KEY,
             GENERATE_CURRENT_RESULT_REFERENCES_KEY, GENERATE_TRANSFERRED_REFERENCES_KEY,
         ].map(async (key) => ({ key, value: await this.blobStorage.load(key) })));
 
@@ -231,7 +244,7 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
             } else {
                 this.clearLineageSource();
             }
-            await this.clearCurrentResult();
+            await this.removeCurrentResult();
         } catch (error) {
             const restorations = await Promise.allSettled([
                 ...localSnapshot.map(async ({ key, value }) => {
@@ -265,51 +278,36 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
 
     async loadCurrentBatch(): Promise<GenerateBatchSnapshot | null> {
         const storedBatch = await this.blobStorage.load(GENERATE_CURRENT_BATCH_KEY);
-        const batch = storedBatch ? parseGenerateBatchSnapshot(storedBatch) : null;
-
-        if (batch) {
-            return batch;
-        }
-
-        return this.loadLegacyCurrentBatch();
+        const batch = (storedBatch && parseGenerateBatchSnapshot(storedBatch)) || await this.loadLegacyCurrentBatch();
+        if (!batch) return null;
+        const draftReferences = await this.loadReferences(GENERATE_DRAFT_REFERENCES_KEY);
+        return draftReferences ? { ...batch, draftReferences } : batch;
     }
 
-    async saveCurrentBatch(batch: GenerateBatchSnapshot): Promise<void> {
+    saveCurrentBatch(batch: GenerateBatchSnapshot, update: 'new' | 'saved-slots' = 'new'): Promise<void> {
         const snapshot = sanitizeGenerateBatchSnapshot(batch);
-
-        if (!snapshot) {
-            await this.clearCurrentResult();
-            return;
-        }
-
-        await this.blobStorage.save(GENERATE_CURRENT_BATCH_KEY, JSON.stringify(snapshot));
-        const firstSuccessfulResult = getFirstSuccessfulResultSlot(snapshot.results);
-
-        if (firstSuccessfulResult) {
-            await this.blobStorage.save(GENERATE_CURRENT_RESULT_KEY, firstSuccessfulResult.imageUrl);
-            if (Array.isArray(snapshot.references)) {
-                await this.blobStorage.save(GENERATE_CURRENT_RESULT_REFERENCES_KEY, JSON.stringify(snapshot.references));
-                return;
-            }
-
-            await this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY);
-            return;
-        }
-
-        await Promise.all([
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY),
-        ]);
+        if (!snapshot) return this.clearCurrentResult();
+        return this.enqueueWrite(async () => {
+            await this.blobStorage.save(GENERATE_CURRENT_BATCH_KEY, JSON.stringify(snapshot));
+            if (update === 'new') await this.blobStorage.remove(GENERATE_DRAFT_REFERENCES_KEY);
+            await this.clearLegacyResult();
+        });
     }
 
-    async clearCurrentResult(): Promise<void> {
-        const removals = await Promise.allSettled([
-            this.blobStorage.remove(GENERATE_CURRENT_BATCH_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY),
-            this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY),
-        ]);
-        const failure = removals.find((result) => result.status === 'rejected');
-        if (failure) throw failure.reason;
+    clearCurrentResult(): Promise<void> {
+        return this.enqueueWrite(() => this.removeCurrentResult());
+    }
+
+    private async removeCurrentResult(): Promise<void> {
+        // Keep the batch authoritative until its legacy fallback is gone.
+        await this.clearLegacyResult();
+        await this.blobStorage.remove(GENERATE_DRAFT_REFERENCES_KEY);
+        await this.blobStorage.remove(GENERATE_CURRENT_BATCH_KEY);
+    }
+
+    private async clearLegacyResult(): Promise<void> {
+        await this.blobStorage.remove(GENERATE_CURRENT_RESULT_KEY);
+        await this.blobStorage.remove(GENERATE_CURRENT_RESULT_REFERENCES_KEY);
     }
 
     async consumeTransferredReferences(): Promise<string[]> {
@@ -372,23 +370,20 @@ class LocalGenerateSessionStore implements GenerateSessionStore {
                 imageUrl: result,
                 isSaved: false,
             }],
-            references: await this.loadLegacyCurrentResultReferences(),
+            references: await this.loadReferences(GENERATE_CURRENT_RESULT_REFERENCES_KEY),
             draft: null,
             lineageSource: this.loadLineageSource(),
         };
     }
 
-    private async loadLegacyCurrentResultReferences(): Promise<string[] | null> {
-        const value = await this.blobStorage.load(GENERATE_CURRENT_RESULT_REFERENCES_KEY);
+    private async loadReferences(key: string): Promise<string[] | null> {
+        const value = await this.blobStorage.load(key);
         if (!value) {
             return null;
         }
 
         try {
-            const references = JSON.parse(value) as unknown;
-            return Array.isArray(references) && references.every((reference) => typeof reference === 'string')
-                ? references
-                : null;
+            return sanitizeReferenceDataUrls(JSON.parse(value));
         } catch {
             return null;
         }
@@ -475,12 +470,22 @@ function getDefaultLocalStorage(): Storage {
 
 export function useGenerateDraft(store: GenerateSessionStore = generateSessionStore) {
     const [draft, setDraft] = useState<GenerateDraft>(() => store.readDraft());
+    const [draftSaveFailed, setDraftSaveFailed] = useState(false);
+
+    const updateSaveWarning = useEffectEvent((failed: boolean) => {
+        if (failed !== draftSaveFailed) setDraftSaveFailed(failed);
+    });
 
     useEffect(() => {
-        store.writeDraft(draft);
+        try {
+            store.writeDraft(draft);
+            updateSaveWarning(false);
+        } catch {
+            updateSaveWarning(true);
+        }
     }, [draft, store]);
 
-    return [draft, setDraft] as const;
+    return [draft, setDraft, draftSaveFailed] as const;
 }
 
 type DraftLike = Omit<Partial<GenerateDraft>, 'model'> & {
@@ -641,12 +646,6 @@ function sanitizeGenerateLineageSource(value: unknown): GenerateLineageSource | 
         archiveImageId: record.archiveImageId,
         stepId: typeof record.stepId === 'string' ? record.stepId : null,
     };
-}
-
-function getFirstSuccessfulResultSlot(results: GenerateResultSlot[]) {
-    return results.find((result): result is Extract<GenerateResultSlot, { status: 'success' }> =>
-        result.status === 'success',
-    ) ?? null;
 }
 
 function coerceSlotIndex(value: unknown): number | null {

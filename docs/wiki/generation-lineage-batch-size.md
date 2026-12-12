@@ -9,3 +9,5 @@ On 2026-11-09, the coordinator retained that serialization behavior outside [con
 On 2026-11-09, final verification at `rupertgermann/ai-image-aura@d5be3c1097aa6510f1864f29bd535bfd46cd6539` retained this limitation outside the approved serialization scope; the [final report](/tmp/aura-generation-planning/integration-verification/final-verification.md) did not claim original request batch size in saved OpenAI lineage.
 
 Related: [generation simplification decisions](generation-simplification.md), [verification evidence](generation-verification.md).
+
+On 2026-12-12, `rupertgermann/ai-image-aura@23d04c7` changed [which references a generation step replays](archive-replay-audit.md#replay-and-recovery-on-2026-12-12). OpenAI controls still came from the archived image, so the reference fix did not supersede the batch-size limitation.

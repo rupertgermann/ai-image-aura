@@ -1,3 +1,4 @@
+import { testArchiveWriter } from '../archive/testArchiveWriter';
 import { describe, expect, it, vi } from 'vitest';
 import { runGenerateAutopilot } from './runGenerateAutopilot';
 import { createAutopilotSession } from '../autopilot/AutopilotSession';
@@ -51,9 +52,7 @@ describe('runGenerateAutopilot', () => {
             results: batch.results, draft: DEFAULT_GENERATE_DRAFT, runDraft: batch.draft,
             usedReferences: batch.references, runLineageSource: batch.lineageSource,
             serializeReferences: async () => [], createArchiveImageId: () => 'final',
-            saveImage: (request) => saveArchiveImage(request, { lineage, archive: {
-                get: async () => null, save: async (image) => ({ ...image, id: image.id ?? 'final', timestamp: image.timestamp ?? '2026-10-24T12:00:00Z' }), remove: async () => {},
-            } }),
+            saveImage: (request) => saveArchiveImage(request, { lineage, archive: testArchiveWriter() }),
         });
         const timeline = await loadLineageTimeline('final', lineage);
         expect(timeline.entries.some((entry) => entry.id === original.id)).toBe(sourceKind !== 'root');

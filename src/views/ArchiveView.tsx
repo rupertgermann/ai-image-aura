@@ -1,12 +1,13 @@
 import React from 'react';
 import ImageCard from '../components/ImageCard';
 import Presence from '../components/Presence';
-import type { ArchiveImage } from '../db/types';
+import { archiveStore } from '../archive/ArchiveStore';
+import type { ArchiveImageSummary } from '../db/types';
 import { Image as ImageIcon, Search, Download, Trash2, X, Loader2, Star } from 'lucide-react';
 
 interface ArchiveViewProps {
-    images: ArchiveImage[];
-    filteredImages: ArchiveImage[];
+    images: ArchiveImageSummary[];
+    filteredImages: ArchiveImageSummary[];
     search: string;
     onSearchChange: (value: string) => void;
     favoritesOnly: boolean;
@@ -16,10 +17,11 @@ interface ArchiveViewProps {
     onRetry: () => void;
     onOpenGenerate: () => void;
     selectedIds: Set<string>;
+    onLoadError: (error: Error) => void;
     onDeleteImage: (id: string) => void;
-    onEditImage: (image: ArchiveImage) => void;
-    onOpenImage: (image: ArchiveImage) => void;
-    onToggleFavorite: (image: ArchiveImage) => void;
+    onEditImage: (image: ArchiveImageSummary) => void;
+    onOpenImage: (image: ArchiveImageSummary) => void;
+    onToggleFavorite: (image: ArchiveImageSummary) => void;
     onToggleSelection: (id: string) => void;
     onToggleSelectAll: (ids: string[]) => void;
     onClearSelection: () => void;
@@ -31,6 +33,7 @@ const ArchiveView: React.FC<ArchiveViewProps> = ({
     images, filteredImages, search, onSearchChange, favoritesOnly, onFavoritesOnlyChange,
     loading, error, onRetry, onOpenGenerate,
     selectedIds,
+    onLoadError,
     onDeleteImage,
     onEditImage,
     onOpenImage,
@@ -49,7 +52,13 @@ const ArchiveView: React.FC<ArchiveViewProps> = ({
         setIsZipping(true);
         try {
             const { downloadArchiveImagesAsZip } = await import('../archive/ArchiveTransfer');
-            await downloadArchiveImagesAsZip(images.filter((image) => selectedIds.has(image.id)));
+            const selection = images.filter((image) => selectedIds.has(image.id));
+            const originals = await Promise.all(selection.map(async ({ id }) => {
+                const image = await archiveStore.get(id);
+                if (!image) throw new Error('A selected archive image is no longer available');
+                return image;
+            }));
+            await downloadArchiveImagesAsZip(originals);
         } catch (error) {
             onBulkDownloadError(error instanceof Error ? error : new Error('Failed to create ZIP archive'));
         } finally {
@@ -130,6 +139,7 @@ const ArchiveView: React.FC<ArchiveViewProps> = ({
                         <ImageCard
                             key={img.id}
                             image={img}
+                            onLoadError={onLoadError}
                             onDelete={onDeleteImage}
                             onEdit={onEditImage}
                             onToggleFavorite={onToggleFavorite}

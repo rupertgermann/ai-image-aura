@@ -63,6 +63,8 @@ export interface ArchiveImage {
     layerStack?: ArchiveLayerStack;
 }
 
+export type ArchiveImageSummary = Pick<ArchiveImage, 'id' | 'prompt' | 'timestamp' | 'quality' | 'favorite' | 'costLedger'>;
+
 export type ArchiveRasterLayerKind = 'base' | 'uploaded' | 'ai-result';
 
 export const ARCHIVE_LAYER_FONTS = ['sans-serif', 'serif', 'monospace'] as const;
