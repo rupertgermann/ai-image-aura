@@ -14,6 +14,8 @@ function App() {
     const {
         currentView,
         generateTransferKey,
+        transferring,
+        unsavedResultsProps,
         toasts,
         archiveController,
         changeView,
@@ -49,7 +51,7 @@ function App() {
     }
 
     return (
-        <div className="app-container">
+        <div className="app-container" inert={transferring}>
             <a className="skip-link" href="#main-content">Skip to content</a>
             <Sidebar
                 currentView={currentView}
@@ -102,6 +104,12 @@ function App() {
                     onPrevious={archiveController.showPreviousImage}
                 />
             )}</Presence>
+
+            <ConfirmModal
+                {...unsavedResultsProps}
+                message="These images have not been saved to your archive. Save or download them first if you want to keep them."
+                cancelText="Keep results"
+            />
 
             <ConfirmModal
                 isOpen={archiveController.pendingDeleteIds.length > 0}

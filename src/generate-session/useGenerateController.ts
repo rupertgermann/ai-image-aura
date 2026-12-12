@@ -320,6 +320,7 @@ export function useGenerateController({
     const autopilotCancelRequested = useRef(false);
     const partialRunIdRef = useRef(0);
     const restorationRef = useRef<GenerateSessionRestoration | null>(null);
+    const [restoring, setRestoring] = useState(true);
 
     const latestIteration = autopilotPreview?.iterations.at(-1);
     const batch = displayedBatch?.snapshot ?? null;
@@ -363,9 +364,10 @@ export function useGenerateController({
         const restoration = restorationRef.current;
         let active = true;
 
-        void restoration.batch?.then((batch) => {
+        const batchReady = restoration.batch?.then((batch) => {
             if (active && restoration.batch && batch) {
                 setDisplayedBatch({ snapshot: batch, autopilotSummary: null });
+                return batch;
             }
         }, () => {
             if (active && restoration.batch && !runningRef.current && !savingRef.current) {
@@ -373,18 +375,28 @@ export function useGenerateController({
             }
         });
 
-        void restoration.references?.then((references) => {
+        const referencesReady = restoration.references?.then(async (references) => {
             if (!active) return;
             restoration.references = null;
             if (references.length > 0) {
                 replaceReferences(references);
+                return;
             }
-        }, () => {
+            const batch = await batchReady;
+            if (active && restoration.batch && batch?.references?.length && hasUnsavedSuccessfulResults(batch.results)) {
+                replaceReferences(batch.references);
+            }
+        }).catch(() => {
             if (!active) return;
             restoration.references = null;
             if (!runningRef.current && !savingRef.current) {
-                setError('Could not restore transferred reference images.');
+                setError('Could not restore reference images.');
             }
+        });
+
+        // An Archive transfer must not clear a batch we have not finished checking.
+        void Promise.all([batchReady, referencesReady]).then(() => {
+            if (active) setRestoring(false);
         });
 
         return () => { active = false; };
@@ -704,6 +716,7 @@ export function useGenerateController({
     }, [session]);
 
     return {
+        restoring,
         currentResult,
         currentPartialResult,
         currentBatchResults,
