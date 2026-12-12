@@ -7,8 +7,7 @@ import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
 import { EditorCanvas } from '../editor/EditorCanvas';
 import { LayerPanel } from '../editor/LayerPanel';
 import { resolveEditorShortcut } from '../editor/shortcuts';
-import { useEditorController } from '../editor/useEditorController';
-import type { EditorSaveContext } from '../archive/saveArchiveImage';
+import { useEditorController, type SaveEditorImage } from '../editor/useEditorController';
 import {
     IDEOGRAM_4_6_DEV_IMAGE_MODEL,
     LOCAL_PROVIDER,
@@ -54,7 +53,7 @@ interface EditorViewProps {
     localImageModels?: readonly LocalImageModelRoute[];
     localReasoning?: LocalReasoningConfig | null;
     getProviderCredential: (provider: Provider) => string | null;
-    onSave: (updatedUrl: string, context: EditorSaveContext) => void;
+    onSave: SaveEditorImage;
 }
 
 interface LoadedLocalReplay {

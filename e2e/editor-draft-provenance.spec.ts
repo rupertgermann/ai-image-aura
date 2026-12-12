@@ -224,3 +224,121 @@ test('copies retain one charge per transform across draft reload and repeated sa
     expect(resaved.steps[1].stepType).toBe('overwrite');
     expect(resaved.steps[1].metadata.costLedger).toBeUndefined();
 });
+
+async function failDraftDeletionOnce(page: Page) {
+    await page.evaluate((id) => {
+        const remove = IDBObjectStore.prototype.delete;
+        IDBObjectStore.prototype.delete = function (key) {
+            if (key === `editor_${id}_draft`) {
+                IDBObjectStore.prototype.delete = remove;
+                throw new Error('Draft removal unavailable');
+            }
+            return remove.call(this, key);
+        };
+    }, imageId);
+}
+
+test('retrying draft cleanup after a saved overwrite preserves history and costs', async ({ page }, testInfo) => {
+    await page.getByRole('slider', { name: 'Brightness', exact: true }).fill('130');
+    await failDraftDeletionOnce(page);
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    await expect(page.getByText('Changes saved', { exact: true })).toBeVisible();
+    const warning = page.getByRole('alert').filter({ hasText: /draft/i });
+    await expect(warning).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('draft-cleanup-warning.png'), animations: 'disabled' });
+    const saved = await readSavedImage(page);
+    expect(saved.steps).toMatchObject([{ stepType: 'overwrite' }]);
+
+    await warning.getByRole('button', { name: 'Retry cleanup' }).click();
+    await expect(warning).toBeHidden();
+    await page.reload();
+    await page.getByRole('button', { name: `Open image: ${imagePrompt}`, exact: true }).click();
+    const details = page.getByRole('dialog', { name: 'Image details' });
+    await expect(details.locator('.cost-total-row strong')).toHaveText('$0.0011');
+    const reloaded = await readSavedImage(page);
+    await writeFile(testInfo.outputPath('saved-lineage.json'), JSON.stringify(reloaded, null, 2));
+    expect(reloaded.steps).toEqual(saved.steps);
+    expect(reloaded.image.costLedger).toEqual(saved.image.costLedger);
+    await details.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByText('No unsaved changes')).toBeVisible();
+    await expect(page.getByRole('slider', { name: 'Brightness', exact: true })).toHaveValue('100');
+});
+
+test('a saved draft stays retired across reload and an old cleanup retry spares newer edits', async ({ context, page }, testInfo) => {
+    await page.getByRole('slider', { name: 'Brightness', exact: true }).fill('130');
+    await failDraftDeletionOnce(page);
+    await page.evaluate((id) => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+            if (key === `editor_${id}_draft`) throw new Error('Draft writes unavailable');
+            return put.call(this, value, key);
+        };
+    }, imageId);
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    const retry = page.getByRole('button', { name: 'Retry cleanup' });
+    await expect(retry).toBeVisible();
+
+    const reopened = await context.newPage();
+    await reopened.goto('/');
+    await reopened.getByRole('button', { name: `Open image: ${imagePrompt}`, exact: true }).click();
+    await reopened.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
+    const brightness = reopened.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(reopened.getByText('No unsaved changes')).toBeVisible();
+    await expect(brightness).toHaveValue('100');
+    await brightness.fill('115');
+    await expect(reopened.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await reopened.reload();
+    await expect(brightness).toHaveValue('115');
+    await expect(reopened.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    await reopened.screenshot({ path: testInfo.outputPath('newer-draft.png') });
+});
+
+test('archive and lineage failures keep the paid edit available for Save changes', async ({ page }, testInfo) => {
+    await applyEdit(page, firstPrompt, 2);
+    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    for (const target of ['archive', 'lineage'] as const) {
+        await page.evaluate(async (target) => {
+            const path = '/src/db/AuraPersistence.ts';
+            const { archiveMetadataPort, lineageMetadataPort }: typeof import('../src/db/AuraPersistence') = await import(path);
+            const port = target === 'archive' ? archiveMetadataPort : lineageMetadataPort;
+            const persist = port.save.bind(port);
+            port.save = async () => {
+                port.save = persist;
+                throw new Error(`Could not write ${target}`);
+            };
+        }, target);
+        await save.click();
+        await expect(page.getByRole('alert')).toContainText(`Could not write ${target}`);
+        await expect(save).toBeEnabled();
+        await page.reload();
+        await expect(page.locator('.layer-name')).toHaveCount(2);
+        await expect(save).toBeEnabled();
+    }
+    await save.click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    const saved = await readSavedImage(page);
+    expect(saved.steps).toMatchObject([{ stepType: 'ai-edit' }]);
+    expect(saved.image.costLedger.items).toMatchObject([{ id: 'source' }, { kind: 'image-edit', amountUsd: 0.0007 }]);
+    await writeFile(testInfo.outputPath('retried-save.json'), JSON.stringify(saved, null, 2));
+});
+
+test('saving in one tab leaves a more recent draft from another tab intact', async ({ context, page }, testInfo) => {
+    await page.getByRole('slider', { name: 'Brightness', exact: true }).fill('130');
+    const other = await context.newPage();
+    await other.goto('/');
+    const brightness = other.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(brightness).toHaveValue('130');
+    await brightness.fill('115');
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByText('Changes saved', { exact: true })).toBeVisible();
+    await other.reload();
+    await other.getByRole('button', { name: `Open image: ${imagePrompt}`, exact: true }).click();
+    await other.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(brightness).toHaveValue('115');
+    await expect(other.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    await other.screenshot({ path: testInfo.outputPath('concurrent-draft.png') });
+});

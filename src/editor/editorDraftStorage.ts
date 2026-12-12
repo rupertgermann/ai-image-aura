@@ -1,14 +1,23 @@
-import { del, get, set } from 'idb-keyval';
+import { createStore, del, get, promisifyRequest, set, update, type UseStore } from 'idb-keyval';
 import { isRecord, parseAdjustments, parseStoredLayerStack, requireString } from '../archive/ArchiveLayerMetadata';
 import { DEFAULT_ADJUSTMENTS, type EditorDraft } from './layers';
 import { validateSvgLayerSource } from './svgLayerSource';
 
+type StoredDraft = EditorDraft & { draftRevision?: string };
+const savedRevisionKey = (imageId: string) => `editor_${imageId}_saved_revision`;
+let draftStore: UseStore | undefined;
 const draftKey = (imageId: string) => `editor_${imageId}_draft`;
 
+export function draftRevision(value: unknown): string {
+    return isRecord(value) && typeof value.draftRevision === 'string' ? value.draftRevision : 'legacy';
+}
+
 /** Keep image data out of localStorage's small, synchronous quota. */
-export async function loadEditorDraft(imageId: string): Promise<EditorDraft | null> {
+export async function loadEditorDraft(imageId: string): Promise<StoredDraft | null> {
     const key = draftKey(imageId);
     const stored = await get<unknown>(key);
+    if (isRecord(stored) && stored.retired === true) return null;
+    if (localStorage.getItem(savedRevisionKey(imageId)) === draftRevision(stored)) return null;
     if (stored != null) return restoreDraft(stored);
     const legacy = localStorage.getItem(key);
     if (!legacy) return null;
@@ -51,9 +60,37 @@ function readDraftStringList(value: unknown, label: string) {
     return Array.from(value, (entry) => requireString(entry, label));
 }
 
-export const saveEditorDraft = (imageId: string, draft: EditorDraft) => set(draftKey(imageId), draft);
+export const saveEditorDraft = (imageId: string, draft: StoredDraft) => set(draftKey(imageId), draft);
 
-export async function clearEditorDraft(imageId: string) {
-    await del(draftKey(imageId));
-    localStorage.removeItem(draftKey(imageId));
+export async function clearEditorDraft(imageId: string, savedRevision?: string) {
+    const key = draftKey(imageId);
+    const marker = savedRevisionKey(imageId);
+    if (savedRevision === undefined) {
+        await del(key);
+        localStorage.removeItem(key);
+        localStorage.removeItem(marker);
+        return;
+    }
+
+    try {
+        // Check and delete in the same transaction. Another tab may already have a new draft.
+        draftStore ??= createStore('keyval-store', 'keyval');
+        await draftStore('readwrite', async (store) => {
+            const current: unknown = await promisifyRequest(store.get(key));
+            if (draftRevision(current) !== savedRevision) return;
+            localStorage.removeItem(key);
+            store.delete(key);
+            await promisifyRequest(store.transaction);
+        });
+        if (localStorage.getItem(marker) === savedRevision) localStorage.removeItem(marker);
+    } catch (error) {
+        // Never restore already-saved edits, even if IndexedDB also refuses writes.
+        try {
+            localStorage.setItem(marker, savedRevision);
+        } catch {
+            await update<unknown>(key, (current) => draftRevision(current) === savedRevision
+                ? { retired: true, draftRevision: savedRevision } : current);
+        }
+        throw error;
+    }
 }

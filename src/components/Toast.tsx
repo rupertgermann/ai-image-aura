@@ -3,13 +3,19 @@ import { CheckCircle, AlertCircle, X } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'info';
 
+export interface ToastAction {
+    label: string;
+    onClick: () => void;
+}
+
 interface ToastProps {
+    action?: ToastAction;
     message: string;
     type: ToastType;
     onClose: () => void;
 }
 
-const Toast: React.FC<ToastProps> = ({ message, type, onClose }) => {
+const Toast: React.FC<ToastProps> = ({ message, type, action, onClose }) => {
     const dismiss = useEffectEvent(onClose);
     useEffect(() => {
         if (type === 'error') return;
@@ -26,7 +32,14 @@ const Toast: React.FC<ToastProps> = ({ message, type, onClose }) => {
     return (
         <div className={`toast ${type}`} role={type === 'error' ? 'alert' : 'status'}>
             {icons[type]}
-            <span>{message}</span>
+            <span>
+                {message}{' '}
+                {action && (
+                    <button className="inline-link" onClick={() => { onClose(); action.onClick(); }}>
+                        {action.label}
+                    </button>
+                )}
+            </span>
             <button onClick={onClose} className="toast-close" aria-label="Dismiss notification">
                 <X size={14} />
             </button>
