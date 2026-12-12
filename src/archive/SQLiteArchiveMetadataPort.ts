@@ -7,10 +7,10 @@ import { createDurableLayerStackMetadata } from './ArchiveAssets';
 import { parseStoredLayerStack } from './ArchiveLayerMetadata';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 
-type ArchiveImageRow = ArchiveImage & {
+type ArchiveImageRow = Omit<ArchiveImage, 'favorite' | 'references' | 'layerStack' | 'actualParameters' | 'costLedger'> & {
     favorite?: number | null;
-    ref_ids?: string;
-    layer_stack?: string;
+    ref_ids?: string | null;
+    layer_stack?: string | null;
     actual_parameters?: string | null;
     cost_ledger?: string | null;
 };
@@ -99,69 +99,23 @@ export class SQLiteArchiveMetadataPort {
 
     async list(): Promise<ArchiveMetadataRecord[]> {
         await this.init();
-        const result = await this.sql.sql`SELECT * FROM images ORDER BY timestamp DESC`;
-        const images = result as ArchiveImageRow[];
-
-        return images.map((image) => ({
-            id: image.id,
-            storedUrl: image.url,
-            prompt: image.prompt,
-            quality: image.quality,
-            aspectRatio: image.aspectRatio,
-            background: image.background,
-            timestamp: image.timestamp,
-            model: image.model,
-            width: optionalNumber(image.width),
-            height: optionalNumber(image.height),
-            favorite: parseFavorite(image.favorite),
-            style: image.style,
-            lighting: image.lighting,
-            palette: image.palette,
-            actualParameters: parseActualParameters(image.actual_parameters),
-            costLedger: parseCostLedger(image.cost_ledger),
-            referenceIds: parseReferenceIds(image.ref_ids),
-            layerStack: parseLayerStack(image.layer_stack),
-        }));
+        const rows = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images ORDER BY timestamp DESC`;
+        return rows.map(toArchiveMetadataRecord);
     }
 
     async get(id: string): Promise<ArchiveMetadataRecord | null> {
         await this.init();
-        const result = await this.sql.sql`SELECT * FROM images WHERE id = ${id}`;
-        const row = (result as ArchiveImageRow[])[0];
-
-        if (!row) {
-            return null;
-        }
-
-        return {
-            id: row.id,
-            storedUrl: row.url,
-            prompt: row.prompt,
-            quality: row.quality,
-            aspectRatio: row.aspectRatio,
-            background: row.background,
-            timestamp: row.timestamp,
-            model: row.model,
-            width: optionalNumber(row.width),
-            height: optionalNumber(row.height),
-            favorite: parseFavorite(row.favorite),
-            style: row.style,
-            lighting: row.lighting,
-            palette: row.palette,
-            actualParameters: parseActualParameters(row.actual_parameters),
-            costLedger: parseCostLedger(row.cost_ledger),
-            referenceIds: parseReferenceIds(row.ref_ids),
-            layerStack: parseLayerStack(row.layer_stack),
-        };
+        const [row] = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images WHERE id = ${id}`;
+        return row ? toArchiveMetadataRecord(row) : null;
     }
 
     async listSummaries() {
         await this.init();
-        const rows = await this.sql.sql`
+        const rows = await this.sql.sql<ArchiveSummaryRow & { has_inline_image: number }>`
             SELECT id, prompt, quality, timestamp, favorite, cost_ledger, substr(url, 1, 5) = 'data:' AS has_inline_image
             FROM images ORDER BY timestamp DESC
         `;
-        return (rows as (ArchiveSummaryRow & { has_inline_image: number })[]).map((row) => ({
+        return rows.map((row) => ({
             ...toArchiveSummary(row),
             inline: row.has_inline_image === 1,
         }));
@@ -194,7 +148,25 @@ function toArchiveSummary(row: ArchiveSummaryRow): ArchiveImageSummary {
     };
 }
 
-const parseReferenceIds = (value?: string): number[] => {
+function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
+    return {
+        ...toArchiveSummary(row),
+        storedUrl: row.url,
+        aspectRatio: row.aspectRatio,
+        background: row.background,
+        model: row.model,
+        width: optionalNumber(row.width),
+        height: optionalNumber(row.height),
+        style: row.style,
+        lighting: row.lighting,
+        palette: row.palette,
+        actualParameters: parseActualParameters(row.actual_parameters),
+        referenceIds: parseReferenceIds(row.ref_ids),
+        layerStack: parseLayerStack(row.layer_stack),
+    };
+}
+
+const parseReferenceIds = (value?: string | null): number[] => {
     if (!value) {
         return [];
     }
@@ -238,7 +210,7 @@ const parseActualParameters = (value?: string | null): ArchiveImage['actualParam
     }
 };
 
-const parseLayerStack = (value?: string): ArchiveLayerStack | undefined => {
+const parseLayerStack = (value?: string | null): ArchiveLayerStack | undefined => {
     if (!value) {
         return undefined;
     }

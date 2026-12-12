@@ -67,7 +67,6 @@ export interface AutopilotLineageMetadata extends Record<string, unknown> {
     iterationNumber: number;
     evaluatorScore: number;
     evaluatorFeedback: string[];
-    outputImageDataUrl: string;
     runLabel: string;
     actualParameters?: ActualImageParameters;
     costLedger?: ApiCostLedger;
@@ -162,7 +161,6 @@ export function buildAutopilotLineageMetadata(input: {
         iterationNumber: input.iterationNumber,
         evaluatorScore: input.evaluation.score,
         evaluatorFeedback: feedback,
-        outputImageDataUrl: input.outputImageDataUrl,
         runLabel,
         ...(input.actualParameters ? { actualParameters: input.actualParameters } : {}),
         ...(input.costLedger ? { costLedger: input.costLedger } : {}),
