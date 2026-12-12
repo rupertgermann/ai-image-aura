@@ -13,7 +13,7 @@ export function createProviderCredentialResolver(credentials: ProviderCredential
         getCredential(provider: Provider) {
             return provider === LOCAL_PROVIDER
                 ? normalizeLocalServerUrl(credentials.local)
-                : normalizeKey(credentials[provider]);
+                : normalizeProviderApiKey(credentials[provider]);
         },
     };
 }
@@ -26,10 +26,9 @@ export function readProviderApiKey(provider: Exclude<Provider, typeof LOCAL_PROV
     }
 
     try {
-        const parsedValue = JSON.parse(rawValue);
-        return typeof parsedValue === 'string' ? normalizeKey(parsedValue) : null;
+        return normalizeProviderApiKey(JSON.parse(rawValue));
     } catch {
-        return normalizeKey(rawValue);
+        return normalizeProviderApiKey(rawValue);
     }
 }
 
@@ -45,7 +44,6 @@ export function normalizeLocalServerUrl(value: string | null | undefined) {
     }
 }
 
-function normalizeKey(value: string | null | undefined) {
-    const trimmed = value?.trim() ?? '';
-    return trimmed ? trimmed : null;
+export function normalizeProviderApiKey(value: unknown) {
+    return typeof value === 'string' ? value.trim() || null : null;
 }
