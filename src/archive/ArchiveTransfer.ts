@@ -185,9 +185,17 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
     for (const step of steps) {
         const hydratedStep = await hydrateLineageAssetsFromZip(zip, step, missingAssetFiles);
         const mask = readEditorLineageTransformMask(hydratedStep.metadata);
-        if (mask && !mask.dataUrl) {
+        const inputs = parseLocalRunInputAssets(hydratedStep.metadata.localRunInputs);
+        const missingReferences = inputs?.kind === 'generation' && inputs.references.some(asset => 'fileName' in asset);
+        if ((mask && !mask.dataUrl) || missingReferences) {
             const stored = await deps.lineageStore.getById(step.id);
-            if (stored && readEditorLineageTransformMask(stored.metadata)?.dataUrl) continue;
+            if (mask && !mask.dataUrl && stored && readEditorLineageTransformMask(stored.metadata)?.dataUrl) continue;
+            if (missingReferences && stored?.archiveImageId === step.archiveImageId && stored.stepType === step.stepType) {
+                // Keep the entire saved step. Never combine references from two versions.
+                const saved = parseLocalRunInputAssets(stored.metadata.localRunInputs);
+                if (saved?.kind === 'generation' && saved.references.length === inputs.references.length
+                    && saved.references.every((asset, index) => 'dataUrl' in asset && asset.mimeType === inputs.references[index].mimeType)) continue;
+            }
         }
         await deps.lineageStore.save(hydratedStep);
         importedStepIds.push(hydratedStep.id);

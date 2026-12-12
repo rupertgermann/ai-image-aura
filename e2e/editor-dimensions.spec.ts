@@ -89,15 +89,19 @@ test('recovery without metadata preserves the landscape through a B&W overwrite'
     await editAndCheckDimensions(page, testInfo, 'Recovered image');
 });
 
-test('older Auto images with placeholder dimensions open at their natural size', async ({ page }, testInfo) => {
-    const prompt = 'Older landscape';
-    await page.evaluate(async ({ prompt, url }) => {
-        const path = '/src/archive/ArchiveStore.ts';
-        const { archiveStore }: typeof import('../src/archive/ArchiveStore') = await import(path);
-        await archiveStore.save({
-            prompt, url, width: 1024, height: 1024, aspectRatio: 'auto', quality: 'high', background: 'auto',
-        });
-    }, { prompt, url: await landscapePng(page) });
-    await page.reload();
-    await editAndCheckDimensions(page, testInfo, prompt);
-});
+for (const legacy of [
+    { source: 'Auto', prompt: 'Older landscape', aspectRatio: 'auto', background: 'auto' },
+    { source: 'recovered', prompt: 'Recovered image', aspectRatio: '1024x1024', background: 'transparent' },
+]) {
+    test(`older ${legacy.source} images with placeholder dimensions open at their natural size`, async ({ page }, testInfo) => {
+        await page.evaluate(async ({ prompt, aspectRatio, background, url }) => {
+            const path = '/src/archive/ArchiveStore.ts';
+            const { archiveStore }: typeof import('../src/archive/ArchiveStore') = await import(path);
+            await archiveStore.save({
+                prompt, url, width: 1024, height: 1024, aspectRatio, quality: 'high', background,
+            });
+        }, { ...legacy, url: await landscapePng(page) });
+        await page.reload();
+        await editAndCheckDimensions(page, testInfo, legacy.prompt);
+    });
+}
