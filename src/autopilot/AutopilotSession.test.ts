@@ -348,7 +348,7 @@ describe('AutopilotSession', () => {
         await expect(lineage.getById(`step-${failedIteration}`)).resolves.toMatchObject({
             parentStepId: failedIteration === 1 ? null : 'step-1',
             metadata: {
-                outputImageDataUrl: `data:image/png;base64,image-${failedIteration}`,
+                replayImage: { dataUrl: `data:image/png;base64,image-${failedIteration}` },
                 evaluatorFeedback: ['Evaluation failed: evaluation quota exceeded'],
                 costLedger: imageCost,
             },
