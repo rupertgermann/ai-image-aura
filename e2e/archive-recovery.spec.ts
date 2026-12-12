@@ -291,8 +291,8 @@ test('manifest recovery upgrades an automatic placeholder, restores missing meta
     await expect(page.getByRole('button', { name: 'Open image: Recovered image' })).toBeVisible();
     const report = page.getByRole('status').filter({ hasText: 'Skipped 1 image with no local file' });
     await expect(report).toContainText('Restored 2 images and 1 history step. Kept 1 local image.');
-    await page.screenshot({ path: testInfo.outputPath('restored-archive.png') });
+    await page.screenshot({ path: testInfo.outputPath('restored-archive.png'), animations: 'disabled' });
     await page.goto(recoveryUrl);
     await expect(report).toContainText('No records restored. Kept 3 local images and 1 local history step.');
-    await page.screenshot({ path: testInfo.outputPath('repeated-recovery.png') });
+    await page.screenshot({ path: testInfo.outputPath('repeated-recovery.png'), animations: 'disabled' });
 });
