@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveController } from '../archive/useArchiveController';
-import { recoverArchiveMetadataFromManifests } from '../archive/recoverArchiveMetadata';
+import { recoverArchiveMetadataFromManifests, type ArchiveManifestRecoverySummary } from '../archive/recoverArchiveMetadata';
 import { archiveStore } from '../archive/ArchiveStore';
 import type { ArchiveImage, ArchiveImageSummary } from '../db/types';
 import { generateSessionStore, transferSimilarFromArchive } from '../generate-session/GenerateSession';
@@ -16,6 +16,20 @@ import { createLineageNavigator } from '../lineage/LineageNavigator';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { browserCompletionNotificationPort, type CompletionNotificationReadiness } from './CompletionNotificationPort';
 import { useLocalImageModels } from './useLocalImageModels';
+
+function recoveryMessage(summary: ArchiveManifestRecoverySummary) {
+    const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    const records = (images: number, steps: number, adjective = '') => [
+        images && count(images, adjective + 'image'), steps && count(steps, adjective + 'history step'),
+    ].filter(Boolean).join(' and ');
+    const restored = records(summary.restoredImages, summary.restoredLineageSteps);
+    const kept = records(summary.conflictingImageIds.length, summary.conflictingStepIds.length, 'local ');
+    const skipped = summary.skippedMissingImageBlobs.length;
+    let message = restored ? `Restored ${restored}.` : 'No records restored.';
+    if (kept) message += ` Kept ${kept}.`;
+    if (skipped) message += ` Skipped ${count(skipped, 'image')} with no local file.`;
+    return message;
+}
 
 export function useAppController() {
     const {
@@ -38,8 +52,12 @@ export function useAppController() {
     const handleArchiveError = useCallback((error: Error, operation: 'load' | 'save' | 'delete') => {
         notifyError(error, `Archive ${operation} failed`);
     }, [notifyError]);
+    const [params] = useState(() => new URLSearchParams(globalThis.location?.search));
+    const archiveManifestUrl = params.get('archiveManifest');
     const { images, loading: archiveLoading, error: archiveError, setFavorite, publishSavedImage, deleteImage, refresh } = useImageArchive({
         onError: handleArchiveError,
+        // A saved Editor selection must open the recovered artwork, never a transient placeholder.
+        loadOnMount: !archiveManifestUrl,
     });
     const [generateTransferKey, setGenerateTransferKey] = useState(0);
     const [generateStatus, setGenerateStatus] = useState({ busy: true, unsaved: false });
@@ -71,8 +89,6 @@ export function useAppController() {
             return;
         }
 
-        const params = new URLSearchParams(window.location.search);
-        const archiveManifestUrl = params.get('archiveManifest');
         if (!archiveManifestUrl) {
             return;
         }
@@ -98,15 +114,16 @@ export function useAppController() {
                 const summary = await recoverArchiveMetadataFromManifests(archiveManifest, lineageManifest);
 
                 await refresh();
-                addToast(`Recovered metadata for ${summary.restoredImages} archive images`, 'success');
+                addToast(recoveryMessage(summary), summary.restoredImages || summary.restoredLineageSteps ? 'success' : 'info');
                 window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
             } catch (error) {
                 notifyError(error, 'Archive metadata recovery failed');
+                await refresh();
             }
         }
 
         void recover();
-    }, [addToast, notifyError, refresh]);
+    }, [addToast, archiveManifestUrl, notifyError, params, refresh]);
 
     const saveImage = useCallback(async (request: GenerationSaveRequest) => {
         const savedImage = await saveArchiveImage(request);

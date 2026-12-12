@@ -25,6 +25,7 @@ export interface ArchiveStore {
 export type ArchiveMetadataRecord = Omit<ArchiveImage, 'url' | 'references'> & {
     storedUrl: string;
     referenceIds: number[];
+    recoveryPlaceholder?: boolean;
 };
 
 interface ArchiveMetadataPort {
@@ -254,6 +255,7 @@ class LocalArchiveStore implements ArchiveStore {
         await this.metadata.insertIfAbsent({
             id,
             storedUrl: id,
+            recoveryPlaceholder: true,
             prompt: 'Recovered image',
             quality: 'high',
             aspectRatio: '1024x1024',

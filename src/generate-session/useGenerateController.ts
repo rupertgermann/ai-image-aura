@@ -306,6 +306,8 @@ export function useGenerateController({
     const [autopilotPreview, setAutopilotPreview] = useState<AutopilotPreview | null>(null);
     const [currentPartialResult, setCurrentPartialResult] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
+    const [nativeJob, setNativeJob] = useState<AbortController | null>(null);
+    const [generationNotice, setGenerationNotice] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [translatingGoal, setTranslatingGoal] = useState(false);
     const [goalTranslationCostContext, setGoalTranslationCostContext] = useState<{
@@ -318,7 +320,7 @@ export function useGenerateController({
     const [error, setError] = useState<string | null>(null);
     const autopilotSessionRef = useRef<AutopilotSession | null>(null);
     const autopilotCancelRequested = useRef(false);
-    const partialRunIdRef = useRef(0);
+    const runIdRef = useRef(0);
     const restorationRef = useRef<GenerateSessionRestoration | null>(null);
     const [restoring, setRestoring] = useState(true);
 
@@ -402,6 +404,14 @@ export function useGenerateController({
         return () => { active = false; };
     }, [replaceReferences, session]);
 
+    const stopGeneration = nativeJob ? () => {
+        nativeJob.abort();
+        setNativeJob(null);
+        setGenerationNotice('Stopped waiting. The Local server has not confirmed cancellation and may still be generating.');
+        runningRef.current = false;
+        setLoading(false);
+    } : undefined;
+
     const generate = useCallback(async () => {
         if (runningRef.current || savingRef.current) return;
         if (!imageCredential) {
@@ -416,7 +426,9 @@ export function useGenerateController({
         runningRef.current = true;
         setLoading(true);
         setError(null);
-        const partialRunId = ++partialRunIdRef.current;
+        const runId = ++runIdRef.current;
+        const controller = new AbortController();
+        setGenerationNotice(null);
         setCurrentPartialResult(null);
         let completionNotification: CompletionNotificationPayload | null = null;
 
@@ -429,7 +441,7 @@ export function useGenerateController({
             const runLineageSource = session.loadLineageSource();
             const onPartialImage = shouldStreamGeneratePartials(draft)
                 ? (imageUrl: string) => {
-                    if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(imageUrl);
+                    if (runIdRef.current === runId) setCurrentPartialResult(imageUrl);
                 }
                 : undefined;
             const usedReferences = await workflow.serializeReferences(usedReferenceImages.slice());
@@ -445,9 +457,18 @@ export function useGenerateController({
                 ...(isNewLocalImageModelSlug(runDraft.model) ? {
                     localOptions: withFluxImageBoxes(runDraft.localOptions, runDraft.localFluxBoxes),
                     localReplay: runDraft.localReplay,
+                    nativeJob: {
+                        signal: controller.signal,
+                        onStart: () => setNativeJob(controller),
+                        onCancelled: () => {
+                            if (runIdRef.current === runId) setGenerationNotice('Generation cancelled.');
+                        },
+                    },
                     localReasoning,
                 } : {}),
             });
+            if (controller.signal.aborted) return;
+            setNativeJob(null);
             const batchResults = buildGenerateResultSlots(results);
             const successfulResult = getFirstSuccessfulResultSlot(batchResults);
             const batchError = successfulResult ? null : [...new Set(batchResults.flatMap((result) =>
@@ -468,7 +489,7 @@ export function useGenerateController({
                 lineageSource: runLineageSource,
             };
 
-            if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(null);
+            if (runIdRef.current === runId) setCurrentPartialResult(null);
             await adoptBatch({ snapshot: batchSnapshot, autopilotSummary: null });
 
             if (batchError) {
@@ -487,8 +508,10 @@ export function useGenerateController({
                 body: 'Your image is ready in AURA.',
             };
         } catch (err: unknown) {
+            if (controller.signal.aborted) return;
+            setNativeJob(null);
             const message = err instanceof Error ? err.message : 'Failed to generate image';
-            if (partialRunIdRef.current === partialRunId) setCurrentPartialResult(null);
+            if (runIdRef.current === runId) setCurrentPartialResult(null);
             setError(message);
             completionNotification = {
                 title: 'Generation failed',
@@ -503,8 +526,10 @@ export function useGenerateController({
                     ...completionNotification,
                 });
             }
-            runningRef.current = false;
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                runningRef.current = false;
+                setLoading(false);
+            }
         }
     }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, localReasoning, referenceImages, session, updateDraft, workflow]);
 
@@ -547,6 +572,8 @@ export function useGenerateController({
             return null;
         }
 
+        ++runIdRef.current;
+        setGenerationNotice(null);
         autopilotCancelRequested.current = false;
         runningRef.current = true;
         setLoading(true);
@@ -709,6 +736,8 @@ export function useGenerateController({
         if (runningRef.current || savingRef.current) return;
         if (restorationRef.current?.session === session) restorationRef.current.batch = null;
         setError(null);
+        ++runIdRef.current;
+        setGenerationNotice(null);
         setDisplayedBatch(null);
         setAutopilotPreview(null);
         setCurrentPartialResult(null);
@@ -732,6 +761,8 @@ export function useGenerateController({
         translateGoal,
         updateDraft,
         generate,
+        stopGeneration,
+        generationNotice,
         runAutopilot,
         cancelAutopilot,
         save,

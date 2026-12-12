@@ -13,7 +13,19 @@ type ArchiveImageRow = Omit<ArchiveImage, 'favorite' | 'references' | 'layerStac
     layer_stack?: string | null;
     actual_parameters?: string | null;
     cost_ledger?: string | null;
+    recovery_placeholder: number;
 };
+
+// The orphan scan and manifest recovery can race. Only upgrade a placeholder that
+// is still untouched at write time, keeping any explicit favorite choice.
+const upgradePlaceholder = `ON CONFLICT(id) DO UPDATE SET
+    url = excluded.url, prompt = excluded.prompt, quality = excluded.quality, aspectRatio = excluded.aspectRatio,
+    background = excluded.background, timestamp = excluded.timestamp, model = excluded.model,
+    width = excluded.width, height = excluded.height, favorite = COALESCE(images.favorite, excluded.favorite),
+    ref_ids = excluded.ref_ids, style = excluded.style, lighting = excluded.lighting, palette = excluded.palette,
+    layer_stack = excluded.layer_stack, actual_parameters = excluded.actual_parameters, cost_ledger = excluded.cost_ledger,
+    recovery_placeholder = 0
+    WHERE images.recovery_placeholder = 1`;
 
 export class SQLiteArchiveMetadataPort {
     private sql: SQLocal;
@@ -61,6 +73,7 @@ export class SQLiteArchiveMetadataPort {
         await this.sql.sql`ALTER TABLE images ADD COLUMN favorite INTEGER`.catch(() => null);
         await this.sql.sql`ALTER TABLE images ADD COLUMN actual_parameters TEXT`.catch(() => null);
         await this.sql.sql`ALTER TABLE images ADD COLUMN cost_ledger TEXT`.catch(() => null);
+        await this.sql.sql`ALTER TABLE images ADD COLUMN recovery_placeholder INTEGER NOT NULL DEFAULT 0`.catch(() => null);
     }
 
     async save(record: ArchiveMetadataRecord): Promise<void> {
@@ -71,11 +84,19 @@ export class SQLiteArchiveMetadataPort {
         await this.write(record, 'IGNORE');
     }
 
-    private async write(record: ArchiveMetadataRecord, conflict: 'REPLACE' | 'IGNORE'): Promise<void> {
+    async recover(record: ArchiveMetadataRecord): Promise<boolean> {
+        return this.write(record, 'RECOVER');
+    }
+
+    private async write(record: ArchiveMetadataRecord, conflict: 'REPLACE' | 'IGNORE' | 'RECOVER'): Promise<boolean> {
         await this.init();
-        await this.sql.sql(
-            `INSERT OR ${conflict} INTO images (id, url, prompt, quality, aspectRatio, background, timestamp, model, width, height, favorite, ref_ids, style, lighting, palette, layer_stack, actual_parameters, cost_ledger)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        const insert = conflict === 'RECOVER' ? 'INSERT' : `INSERT OR ${conflict}`;
+        const rows = await this.sql.sql(
+            `${insert} INTO images (id, url, prompt, quality, aspectRatio, background, timestamp, model, width, height,
+                 favorite, ref_ids, style, lighting, palette, layer_stack, actual_parameters, cost_ledger, recovery_placeholder)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ${conflict === 'RECOVER' ? upgradePlaceholder : ''}
+             RETURNING id`,
             record.id,
             record.storedUrl,
             record.prompt,
@@ -94,7 +115,9 @@ export class SQLiteArchiveMetadataPort {
             record.layerStack ? JSON.stringify(createDurableLayerStackMetadata(record.layerStack)) : null,
             record.actualParameters ? JSON.stringify(record.actualParameters) : null,
             record.costLedger ? JSON.stringify(record.costLedger) : null,
+            record.recoveryPlaceholder ? 1 : 0,
         );
+        return rows.length > 0;
     }
 
     async list(): Promise<ArchiveMetadataRecord[]> {
@@ -123,7 +146,7 @@ export class SQLiteArchiveMetadataPort {
 
     async setFavorite(id: string, favorite: boolean): Promise<void> {
         await this.init();
-        const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : null} WHERE id = ${id} RETURNING id`;
+        const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : 0} WHERE id = ${id} RETURNING id`;
         if (rows.length === 0) {
             throw new Error('Archive image no longer exists');
         }
@@ -152,6 +175,7 @@ function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
     return {
         ...toArchiveSummary(row),
         storedUrl: row.url,
+        recoveryPlaceholder: row.recovery_placeholder === 1,
         aspectRatio: row.aspectRatio,
         background: row.background,
         model: row.model,
