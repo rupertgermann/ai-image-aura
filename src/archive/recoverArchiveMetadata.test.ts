@@ -22,6 +22,7 @@ describe('recoverArchiveMetadataFromManifests', () => {
             version: 1, steps: [step],
         }, { metadata, blobs, lineage })).resolves.toEqual({
             restoredImages: 1, skippedMissingImageBlobs: [], restoredLineageSteps: 1,
+            conflictingImageIds: [], conflictingStepIds: [],
         });
         expect(metadata.records.get('stored')).toMatchObject({ model, quality: 'high', aspectRatio: '1024x1536', background: 'transparent' });
         expect(lineage.steps.get('stored-step')?.metadata).toEqual(step.metadata);
@@ -145,6 +146,8 @@ describe('recoverArchiveMetadataFromManifests', () => {
             restoredImages: 1,
             skippedMissingImageBlobs: ['missing-image'],
             restoredLineageSteps: 3,
+            conflictingImageIds: [],
+            conflictingStepIds: [],
         });
         expect(metadata.records.get('image-1')).toEqual(expect.objectContaining({
             id: 'image-1',
@@ -254,9 +257,10 @@ describe('recoverArchiveMetadataFromManifests', () => {
 class InMemoryMetadata {
     readonly records = new Map<string, unknown>();
 
-    async save(record: unknown) {
-        const id = (record as { id: string }).id;
-        this.records.set(id, record);
+    async recover(record: { id: string }) {
+        if (this.records.has(record.id)) return false;
+        this.records.set(record.id, record);
+        return true;
     }
 }
 
@@ -275,9 +279,10 @@ class InMemoryBlobs {
 class InMemoryLineage {
     readonly steps = new Map<string, LineageStep>();
 
-    async save(step: LineageStep) {
+    async insertIfAbsent(step: LineageStep) {
+        if (this.steps.has(step.id)) return false;
         this.steps.set(step.id, step);
-        return step;
+        return true;
     }
 }
 
