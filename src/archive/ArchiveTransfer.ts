@@ -63,8 +63,10 @@ export async function buildArchiveZip(images: ArchiveImage[], deps: BuildArchive
         zip.file(imageFileName, await imageUrlToBytes(image.url));
 
         const references = await Promise.all((image.references ?? []).map(async (reference, index) => {
-            const fileName = `aura-${image.id}-reference-${index}.png`;
-            zip.file(fileName, await imageUrlToBytes(reference));
+            const bytes = await imageUrlToBytes(reference);
+            const extension = rasterFileExtension(rasterMimeType(bytes) ?? 'image/png');
+            const fileName = `aura-${image.id}-reference-${index}.${extension}`;
+            zip.file(fileName, bytes);
             return { fileName };
         }));
         const layerStack = image.layerStack ? {
@@ -132,7 +134,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
             continue;
         }
 
-        const imageUrl = await blobToDataUrl(await imageFile.async('blob'));
+        const imageUrl = await readRasterDataUrl(imageFile);
         const references: string[] = [];
 
         for (const reference of image.references) {
@@ -142,7 +144,7 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
                 continue;
             }
 
-            references.push(await blobToDataUrl(await referenceFile.async('blob')));
+            references.push(await readRasterDataUrl(referenceFile));
         }
         const layerStack = await importLayerStack(zip, svgSources, image.layerStack, missingAssetFiles);
         if (missingAssetFiles.length > previousMissingCount && await deps.archiveStore.get(image.id)) {
@@ -314,22 +316,27 @@ function rasterMimeType(bytes: Uint8Array) {
     if (header.startsWith('\0\0\x01\0')) return 'image/x-icon';
 }
 
+function rasterFileExtension(mimeType: NonNullable<ReturnType<typeof rasterMimeType>>) {
+    return mimeType === 'image/x-icon' ? 'ico' : mimeType.slice('image/'.length);
+}
+
 async function addLayerToZip(zip: JSZip, image: ArchiveImage, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
     const fileName = `aura-${image.id}-layer-${layer.id}`;
     if (isRasterLayer(layer)) {
         const { assetUrl, ...metadata } = layer;
-        const assetFileName = `${fileName}.png`;
         try {
             if (!assetUrl?.trim()) throw new Error('Missing layer data');
             const bytes = await imageUrlToBytes(assetUrl);
-            if (!rasterMimeType(bytes)) throw new Error('Invalid raster image data');
+            const mimeType = rasterMimeType(bytes);
+            if (!mimeType) throw new Error('Invalid raster image data');
+            const assetFileName = `${fileName}.${rasterFileExtension(mimeType)}`;
             zip.file(assetFileName, bytes);
+            return { ...metadata, assetFileName };
         } catch (cause) {
             const title = image.prompt.trim().slice(0, 60);
             const label = title ? `“${title}” (${image.id})` : image.id;
             throw new Error(`Cannot export ${label}. Layer “${layer.name || layer.id}” is missing or unreadable.`, { cause });
         }
-        return { ...metadata, assetFileName };
     }
     if (layer.kind === 'svg') {
         const { svgSource, ...metadata } = layer;
@@ -391,7 +398,7 @@ async function importLayerStack(
         } else {
             const file = zip.file(assetFileName);
             if (file) {
-                layers.push({ ...layerMetadata, assetUrl: await blobToDataUrl(await file.async('blob')) });
+                layers.push({ ...layerMetadata, assetUrl: await readRasterDataUrl(file) });
                 continue;
             }
         }
@@ -407,9 +414,9 @@ async function importLayerStack(
     };
 }
 
-async function blobToDataUrl(blob: Blob) {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    return bytesToDataUrl(bytes, blob.type || 'image/png');
+async function readRasterDataUrl(file: JSZip.JSZipObject) {
+    const bytes = await file.async('uint8array');
+    return bytesToDataUrl(bytes, rasterMimeType(bytes) ?? 'image/png');
 }
 
 function bytesToDataUrl(bytes: Uint8Array, mimeType: string) {

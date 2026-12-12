@@ -1,12 +1,25 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import JSZip from 'jszip';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { ArchiveManifest, LineageManifest } from '../src/archive/ArchiveManifest';
 import { OPENAI_IMAGE_MODEL } from '../src/utils/openaiModels';
 
 const prompt = 'Portable layered artwork';
 const sourceId = 'zip-source';
 const fixture = await readFile(new URL('./fixtures/four-colors.png', import.meta.url));
+
+async function importIntoEmptyArchive(restored: Page, zipBytes: Uint8Array) {
+    return restored.evaluate(async (bytes) => {
+        const transferPath = '/src/archive/ArchiveTransfer.ts';
+        const archivePath = '/src/archive/ArchiveStore.ts';
+        const lineagePath = '/src/lineage/LineageStore.ts';
+        const { importArchiveZip }: typeof import('../src/archive/ArchiveTransfer') = await import(transferPath);
+        const { archiveStore }: typeof import('../src/archive/ArchiveStore') = await import(archivePath);
+        const { lineageStore }: typeof import('../src/lineage/LineageStore') = await import(lineagePath);
+        if ((await archiveStore.list()).length) throw new Error('Restore must start with an empty archive');
+        return importArchiveZip(new Uint8Array(bytes), { archiveStore, lineageStore });
+    }, Array.from(zipBytes));
+}
 
 test('Archive downloads only the selection and restores an editable copy with its assets and lineage', async ({ page, context, browser, baseURL }, testInfo) => {
     await context.route('**/*', (route) => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
@@ -102,16 +115,7 @@ test('Archive downloads only the selection and restores an editable copy with it
     try {
         const restored = await restoredContext.newPage();
         await restored.goto('/');
-        const summary = await restored.evaluate(async (bytes) => {
-            const transferPath = '/src/archive/ArchiveTransfer.ts';
-            const archivePath = '/src/archive/ArchiveStore.ts';
-            const lineagePath = '/src/lineage/LineageStore.ts';
-            const { importArchiveZip } = await import(transferPath);
-            const { archiveStore } = await import(archivePath);
-            const { lineageStore } = await import(lineagePath);
-            if ((await archiveStore.list()).length) throw new Error('Restore must start with an empty archive');
-            return importArchiveZip(new Uint8Array(bytes), { archiveStore, lineageStore });
-        }, Array.from(zipBytes));
+        const summary = await importIntoEmptyArchive(restored, zipBytes);
         expect(summary).toEqual({
             importedImageIds: [saved.copy.id], importedStepIds: lineage.steps.map((step) => step.id),
             brokenParentReferences: [], missingAssetFiles: [],
@@ -137,5 +141,107 @@ test('Archive downloads only the selection and restores an editable copy with it
         await restored.screenshot({ path: testInfo.outputPath('restored-editable-copy.png'), fullPage: true });
     } finally {
         await restoredContext.close();
+    }
+});
+
+test('ZIP keeps encoded references and raster layers intact through Generate replay', async ({ browser, page, baseURL }, testInfo) => {
+    test.slow(); // Generate, edit, export and replay in two fresh browser profiles.
+    const provider = 'https://generativelanguage.googleapis.com/**';
+    const response = { candidates: [{ content: { parts: [{ inlineData: { data: fixture.toString('base64') } }] } }] };
+    async function openApp(target: Page) {
+        await target.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+        await target.route(provider, route => route.fulfill({ json: response }));
+        await target.addInitScript(() => localStorage.setItem('aura_google_api_key', JSON.stringify('synthetic-key')));
+        await target.goto('/');
+    }
+
+    await openApp(page);
+    const [jpeg, webp] = (await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 32;
+        const drawing = canvas.getContext('2d')!;
+        drawing.fillStyle = '#339966';
+        drawing.fillRect(0, 0, 32, 32);
+        return ['image/jpeg', 'image/webp'].map(type => canvas.toDataURL(type).split(',')[1]);
+    })).map(base64 => Buffer.from(base64, 'base64'));
+    await page.getByLabel('Image model', { exact: true }).selectOption('nano-banana-pro');
+    await page.getByLabel('Add reference images').setInputFiles([
+        { name: 'green.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+        { name: 'squares.png', mimeType: 'image/png', buffer: fixture },
+    ]);
+    await page.getByLabel('Prompt', { exact: true }).fill(prompt);
+    await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+    await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
+    await page.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('Add image layers').setInputFiles({ name: 'green.webp', mimeType: 'image/webp', buffer: webp });
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await page.getByRole('button', { name: `Select image: ${prompt}` }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download as ZIP' }).click();
+    const path = testInfo.outputPath('encoded-images.zip');
+    await (await download).saveAs(path);
+    const bytes = await readFile(path);
+    const zip = await JSZip.loadAsync(bytes);
+    const manifest: ArchiveManifest = JSON.parse(await zip.file('archive-manifest.json')!.async('text'));
+    const image = manifest.images[0];
+    const layer = image.layerStack!.layers.find(layer => layer.kind === 'uploaded');
+    if (!layer || !('assetFileName' in layer)) throw new Error('Missing uploaded layer');
+    const [photo, squares] = image.references;
+    for (const [file, extension, signature, original] of [
+        [photo.fileName, /\.jpe?g$/, /^ffd8ff/, jpeg],
+        [squares.fileName, /\.png$/, /^89504e470d0a1a0a/, fixture],
+        [layer.assetFileName, /\.webp$/, /^52494646.{8}57454250/, webp],
+    ] as const) {
+        const content = await zip.file(file)!.async('nodebuffer');
+        expect(content.toString('hex')).toMatch(signature);
+        expect(content).toEqual(original);
+        expect.soft(file).toMatch(extension);
+    }
+
+    for (const format of ['current', 'legacy']) {
+        let input: Uint8Array = bytes;
+        if (format === 'legacy') {
+            // Previous exporters used .png for every reference and raster layer.
+            function renameAsPng(file: string, data: Buffer) {
+                const name = file.replace(/\.[^.]+$/, '.png');
+                zip.remove(file).file(name, data);
+                return name;
+            }
+            photo.fileName = renameAsPng(photo.fileName, jpeg);
+            layer.assetFileName = renameAsPng(layer.assetFileName, webp);
+            zip.file('archive-manifest.json', JSON.stringify(manifest));
+            input = await zip.generateAsync({ type: 'nodebuffer' });
+        }
+        const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
+        try {
+            await openApp(restored);
+            const summary = await importIntoEmptyArchive(restored, input);
+            expect(summary.missingAssetFiles).toEqual([]);
+            await restored.reload();
+            const archive = restored.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true });
+            const open = restored.getByRole('button', { name: `Open image: ${prompt}` });
+            await archive.click();
+            await restored.getByRole('button', { name: 'Edit', exact: true }).click();
+            const thumbnail = restored.locator('.layer-row').filter({ hasText: 'green.webp' }).locator('img');
+            expect.soft(await thumbnail.getAttribute('src')).toBe(`data:image/webp;base64,${webp.toString('base64')}`);
+            await archive.click();
+            await open.click();
+            await restored.getByRole('button', { name: 'Load in Generate' }).click();
+            await expect(restored.getByRole('button', { name: /Remove reference/ })).toHaveCount(2);
+            const request = restored.waitForRequest(provider);
+            await restored.getByRole('button', { name: 'Generate image', exact: true }).click();
+            const parts: { inline_data?: { mime_type: string; data: string } }[] = (await request).postDataJSON().contents[0].parts;
+            const references = parts.flatMap(part => part.inline_data ?? []);
+            const metadata = references.map(({ mime_type, data }) => ({ mime_type, bytes: Buffer.byteLength(data, 'base64') }));
+            await writeFile(testInfo.outputPath(`${format}-request.json`), JSON.stringify(metadata, null, 2));
+            expect.soft(references).toEqual([
+                { mime_type: 'image/jpeg', data: jpeg.toString('base64') },
+                { mime_type: 'image/png', data: fixture.toString('base64') },
+            ]);
+        } finally {
+            await restored.close();
+        }
     }
 });
