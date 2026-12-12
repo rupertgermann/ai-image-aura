@@ -28,3 +28,5 @@ npm run test:e2e -- e2e/editor-layer-effects.spec.ts --output=/tmp/aura-layer-ef
 ```
 
 The 2026-12-10 entry for #234 records how editable text, shapes, and SVG artwork reused this effect order. [Editor text, shape, and SVG layers](editor-layer-types.md)
+
+On 2026-12-12, `rupertgermann/ai-image-aura@3993f09` added [B&W save checks](../../e2e/editor-dimensions.spec.ts) for [Auto and recovered images](archive-replay-audit.md#replay-and-recovery-on-2026-12-12) with landscape dimensions.

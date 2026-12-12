@@ -37,3 +37,5 @@ During the regression checks, Chromium reported two CSS transitions as finished 
 The 2026-12-10 compatibility scenario used a ZIP emitted by the `c50a839` exporter as its v1 input. That fixture exercised the actual pre-change file layout. The Editor tests used mouse drags scaled to the displayed canvas for layer gestures and `ControlOrMeta` for the text-field shortcut. [Chromium scenarios](../../e2e/editor-layer-types.spec.ts) · [Baseline ZIP fixture](../../e2e/fixtures/raster-layer-v1.zip)
 
 In a dedicated checkout with dependencies and Chromium installed, replay the focused cases with `npm run test:e2e -- e2e/editor-layer-types.spec.ts --output=/tmp/aura-editor-layer-types`.
+
+On 2026-12-12, the [Archive audit](archive-replay-audit.md#replay-and-recovery-on-2026-12-12) covered raster export failures at `rupertgermann/ai-image-aura@6ad64f2` and file type recovery for mislabeled legacy ZIP entries at `rupertgermann/ai-image-aura@114e6be`.
