@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import type { ArchiveImage, ArchiveLayerBlendMode, ArchiveShapeLayer, ArchiveSvgLayer } from '../db/types';
 import { loadEditorDraft, saveEditorDraft } from './editorDraftStorage';
 import { moveAt, useReferenceImageCollection } from '../references/useReferenceImageCollection';
-import { fileToDataURL } from '../utils/file';
+import { fileToDataURL, readImageSize } from '../utils/file';
 import { hasSameLayerContent, prepareLayerContent } from './layerContent';
 import { validateSvgLayerSource } from './svgLayerSource';
 import {
@@ -472,16 +472,4 @@ async function prepareSvgUpload(file: File, layerStack: EditorDraft['layerStack'
         const detail = error instanceof Error ? ` ${error.message}` : '';
         throw new Error(`Could not import SVG “${name}”.${detail}`, { cause: error });
     }
-}
-
-function readImageSize(source: string): Promise<{ width: number; height: number } | undefined> {
-    return new Promise((resolve) => {
-        const image = new Image();
-        image.onload = () => resolve({
-            width: image.naturalWidth || image.width,
-            height: image.naturalHeight || image.height,
-        });
-        image.onerror = () => resolve(undefined);
-        image.src = source;
-    });
 }
