@@ -36,7 +36,9 @@ for (const action of ['Load in Editor', 'Fork from this step']) {
         await expect(page.locator('.editor-container')).toBeVisible();
         await nav.getByRole('button', { name: 'Archive', exact: true }).click();
         await page.getByRole('button', { name: 'Open image: Image B', exact: true }).click();
-        await dialog.getByRole('button', { name: 'Load in Generate', exact: true }).click();
+        const replay = action === 'Load in Editor' ? 'Load in Generate' : 'Fork from this step';
+        await dialog.getByRole('button', { name: replay, exact: true }).click();
+        await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
         await nav.getByRole('button', { name: 'Editor', exact: true }).click();
         await page.reload();
         await page.getByRole('button', { name: 'B&W', exact: true }).click();
@@ -92,6 +94,7 @@ test('intermediate Autopilot replay restores reference bytes and controls in the
     const iteration = dialog.locator('.lineage-entry').filter({ hasText: 'Autopilot Iteration' });
     await expect(iteration.getByText('GPT Image 2.5 Sunburst (retired)', { exact: true })).toBeVisible();
     await iteration.getByRole('button', { name: 'Load in Generate', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     await expect(page.getByLabel('Image model', { exact: true })).toHaveValue(OPENAI_SUNBURST_IMAGE_MODEL);
     await expect(page.getByRole('img', { name: /^Generated result/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(1);
