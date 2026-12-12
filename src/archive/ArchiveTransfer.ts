@@ -36,7 +36,7 @@ interface BuildArchiveZipDeps {
 
 interface ImportArchiveZipDeps {
     archiveStore: Pick<ArchiveStore, 'get' | 'save'>;
-    lineageStore: Pick<LineageStore, 'save'>;
+    lineageStore: Pick<LineageStore, 'getById' | 'save'>;
     loadZip?: (input: Blob | Uint8Array | ArrayBuffer) => Promise<JSZip>;
 }
 
@@ -184,6 +184,11 @@ export async function importArchiveZip(zipInput: Blob | Uint8Array | ArrayBuffer
     const importedStepIds: string[] = [];
     for (const step of steps) {
         const hydratedStep = await hydrateLineageAssetsFromZip(zip, step, missingAssetFiles);
+        const mask = readEditorLineageTransformMask(hydratedStep.metadata);
+        if (mask && !mask.dataUrl) {
+            const stored = await deps.lineageStore.getById(step.id);
+            if (stored && readEditorLineageTransformMask(stored.metadata)?.dataUrl) continue;
+        }
         await deps.lineageStore.save(hydratedStep);
         importedStepIds.push(hydratedStep.id);
     }

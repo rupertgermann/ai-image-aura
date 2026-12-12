@@ -25,7 +25,7 @@ import {
     type CompletionNotificationPayload,
     type CompletionNotificationPort,
 } from '../app/CompletionNotificationPort';
-import { dataURLtoFile } from '../utils/file';
+import { dataURLtoFile, readImageSize } from '../utils/file';
 import { getProviderLabel, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import { withFluxImageBoxes } from './localImageOptions';
 
@@ -111,7 +111,7 @@ interface AddGeneratedResultAsReferenceActionInput extends AddGeneratedResultAsR
     setNotice: (message: string | null) => void;
 }
 
-function buildGeneratedArchiveImage({
+async function buildGeneratedArchiveImage({
     id,
     url,
     timestamp,
@@ -119,9 +119,11 @@ function buildGeneratedArchiveImage({
     references,
     actualParameters,
     costLedger,
-}: BuildGeneratedArchiveImageInput): ArchiveImage {
+}: BuildGeneratedArchiveImageInput): Promise<ArchiveImage> {
     const archiveFields = getActiveGenerateArchiveFields(draft);
     const localRun = actualParameters?.localRun;
+    // Auto is a replay setting. Its requested size doesn't describe the returned pixels.
+    const measured = archiveFields.aspectRatio === 'auto' ? await readImageSize(url) : undefined;
 
     return {
         id,
@@ -129,8 +131,8 @@ function buildGeneratedArchiveImage({
         prompt: localRun?.originalPrompt ?? draft.prompt,
         model: draft.model,
         timestamp,
-        width: localRun?.actual.width ?? archiveFields.width,
-        height: localRun?.actual.height ?? archiveFields.height,
+        width: measured?.width ?? localRun?.actual.width ?? archiveFields.width,
+        height: measured?.height ?? localRun?.actual.height ?? archiveFields.height,
         quality: archiveFields.quality,
         aspectRatio: archiveFields.aspectRatio,
         background: archiveFields.background,
@@ -166,7 +168,7 @@ export async function saveGenerateResultSlots({
 
     for (const slot of results.filter(shouldSaveSlot)) {
         const archiveImageId = createArchiveImageId();
-        const image = buildGeneratedArchiveImage({
+        const image = await buildGeneratedArchiveImage({
             id: archiveImageId,
             url: slot.imageUrl,
             timestamp: now().toISOString(),
@@ -250,7 +252,11 @@ export function notifyGenerateCompletion({
         return;
     }
 
-    notificationPort.showCompletion({ title, body });
+    try {
+        notificationPort.showCompletion({ title, body });
+    } catch {
+        // Browsers can reject notification delivery even with permission granted.
+    }
 }
 
 function createAutopilotCompletionNotification(result: AutopilotSessionResult): CompletionNotificationPayload {
@@ -518,6 +524,10 @@ export function useGenerateController({
                 body: message,
             };
         } finally {
+            if (!controller.signal.aborted) {
+                runningRef.current = false;
+                setLoading(false);
+            }
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -525,10 +535,6 @@ export function useGenerateController({
                     notificationPort: completionNotificationPort,
                     ...completionNotification,
                 });
-            }
-            if (!controller.signal.aborted) {
-                runningRef.current = false;
-                setLoading(false);
             }
         }
     }, [adoptBatch, imageCredential, completionNotificationPort, completionNotificationsEnabled, currentBatch, draft, isDocumentHidden, localReasoning, referenceImages, session, updateDraft, workflow]);
@@ -661,6 +667,10 @@ export function useGenerateController({
             };
             return null;
         } finally {
+            setAutopilotPreview(null);
+            autopilotSessionRef.current = null;
+            runningRef.current = false;
+            setLoading(false);
             if (completionNotification) {
                 notifyGenerateCompletion({
                     enabled: completionNotificationsEnabled,
@@ -669,10 +679,6 @@ export function useGenerateController({
                     ...completionNotification,
                 });
             }
-            setAutopilotPreview(null);
-            autopilotSessionRef.current = null;
-            runningRef.current = false;
-            setLoading(false);
         }
     }, [adoptBatch, currentResult, imageCredential, completionNotificationPort, completionNotificationsEnabled, createAutopilot, draft, getProviderCredential, goalTranslationCostContext, isDocumentHidden, lineage, localReasoning, reasoningModel, referenceImages, session, updateDraft, workflow]);
 

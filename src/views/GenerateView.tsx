@@ -131,7 +131,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     completionNotificationPort,
     isDocumentHidden,
 }) => {
-    const [draft, setDraft] = useGenerateDraft();
+    const [draft, setDraft, draftSaveFailed] = useGenerateDraft();
     const previewRef = useRef<HTMLElement>(null);
     const [mode, setMode] = useLocalStorage<'single-shot' | 'autopilot'>('generate_mode', 'single-shot');
     const [goal, setGoal] = useLocalStorage('generate_autopilot_goal', '');
@@ -450,6 +450,11 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             onChange={(e) => updateDraft({ prompt: e.target.value })}
                             className="prompt-input"
                         />
+                        {draftSaveFailed && (
+                            <p role="alert" className="info-message">
+                                Couldn’t save this draft in your browser. You may lose recent changes if you reload.
+                            </p>
+                        )}
                         {isAutopilotMode && (
                             <p className="field-relationship-note">
                                 Autopilot uses this prompt for the first image. Create starting prompt is optional.

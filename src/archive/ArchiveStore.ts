@@ -1,4 +1,5 @@
 import { isRasterLayer, type ArchiveImage, type ArchiveImageSummary, type ArchiveLayerStack } from '../db/types';
+import { readImageSize } from '../utils/file';
 import { storage, type StorageProvider } from '../services/StorageService';
 import { archiveMetadataPort } from '../db/AuraPersistence';
 import { createDurableLayerStackMetadata, decodeArchiveSvgSource, encodeArchiveSvgSource, getArchiveImageBlobKey } from './ArchiveAssets';
@@ -207,17 +208,25 @@ class LocalArchiveStore implements ArchiveStore {
             return null;
         }
 
+        // Older Auto results and recovered images used a square stand-in. Editable
+        // layers already have their own canvas and must keep their coordinate system.
+        const placeholder = record.width === 1024 && record.height === 1024
+            && (record.aspectRatio === 'auto' || record.recoveryPlaceholder);
+        const unknown = (record.width ?? 0) <= 0 || (record.height ?? 0) <= 0;
+        const measured = !layerStack?.layers.length && (placeholder || unknown)
+            ? await readImageSize(resolvedImageUrl) : undefined;
+
         return {
             id: record.id,
             url: resolvedImageUrl,
             prompt: record.prompt,
             quality: record.quality,
-            aspectRatio: record.aspectRatio,
+            aspectRatio: record.recoveryPlaceholder && measured ? `${measured.width}x${measured.height}` : record.aspectRatio,
             background: record.background,
             timestamp: record.timestamp,
             model: record.model,
-            width: record.width,
-            height: record.height,
+            width: measured?.width ?? record.width,
+            height: measured?.height ?? record.height,
             ...(record.favorite ? { favorite: true } : {}),
             references: references.filter((reference): reference is string => reference !== null),
             style: record.style,
@@ -252,17 +261,19 @@ class LocalArchiveStore implements ArchiveStore {
     }
 
     private async recoverOrphanedImageBlob(id: string) {
+        const url = await this.blobs.load(getArchiveImageBlobKey(id));
+        if (!url) return null;
+        const size = await readImageSize(url);
         await this.metadata.insertIfAbsent({
             id,
             storedUrl: id,
             recoveryPlaceholder: true,
             prompt: 'Recovered image',
             quality: 'high',
-            aspectRatio: '1024x1024',
+            aspectRatio: size ? `${size.width}x${size.height}` : 'auto',
             background: 'transparent',
             timestamp: this.clock(),
-            width: 1024,
-            height: 1024,
+            ...size,
             referenceIds: [],
         });
 

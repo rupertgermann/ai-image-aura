@@ -129,7 +129,10 @@ const EditorView: React.FC<EditorViewProps> = ({
     const layeredRoute = layeredRouteState.status === 'resolved' ? layeredRouteState.route : undefined;
     const waitingForReplayMask = requiresReplayMask && (!supportsTransformMask || !transformMaskFile);
     const unsupportedPaintedMask = !!transformMaskFile && !supportsTransformMask;
-    const maskStatus = maskError ?? (waitingForReplayMask ? 'Paint a mask or choose to continue without one.'
+    const replayMaskWarning = replay?.mask?.image === null
+        ? 'The saved mask is missing. Paint a new mask or continue without one.'
+        : 'Paint a mask or choose to continue without one.';
+    const maskStatus = maskError ?? (waitingForReplayMask ? replayMaskWarning
         : unsupportedPaintedMask && editRoute.status !== 'checking' ? 'Choose a runtime with verified painted masks or clear this mask.' : null);
     const {
         draftLoading,

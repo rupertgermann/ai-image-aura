@@ -24,7 +24,7 @@ type GenerateReplayImageModel = NonNullable<ReturnType<typeof readLineageImageMo
 export interface EditorReplay {
     prompt: string | null;
     model: ImageModelSlug | null;
-    mask?: { image: File; target: EditorReplayMaskTarget };
+    mask?: { image: File | null; target: EditorReplayMaskTarget };
     localOptions?: LocalImageOptions;
     localReplay?: LocalImageReplay;
     localRunInputs?: EditorLocalRunInputs;
@@ -72,7 +72,9 @@ export function buildEditorReplay(step: LineageStep): EditorReplay | null {
     return {
         prompt: localRun?.originalPrompt ?? readEditorLineageEditPrompt(step.metadata),
         model: localRun?.model ?? (model ? sanitizeImageModel(model) : null),
-        ...(dataUrl ? { mask: { image: dataURLtoFile(dataUrl, 'transform-mask.png'), target } } : {}),
+        ...(transformMask ? {
+            mask: { image: dataUrl ? dataURLtoFile(dataUrl, 'transform-mask.png') : null, target },
+        } : {}),
         ...(localRun && localRunInputs ? {
             localOptions: localRun.options,
             localReplay: parseLocalImageReplay(localRun) ?? undefined,
