@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { ActualImageParameters, ApiCostLedger, ArchiveImage } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { LineageStore } from '../lineage/LineageStore';
@@ -460,12 +460,22 @@ function getDefaultLocalStorage(): Storage {
 
 export function useGenerateDraft(store: GenerateSessionStore = generateSessionStore) {
     const [draft, setDraft] = useState<GenerateDraft>(() => store.readDraft());
+    const [draftSaveFailed, setDraftSaveFailed] = useState(false);
+
+    const updateSaveWarning = useEffectEvent((failed: boolean) => {
+        if (failed !== draftSaveFailed) setDraftSaveFailed(failed);
+    });
 
     useEffect(() => {
-        store.writeDraft(draft);
+        try {
+            store.writeDraft(draft);
+            updateSaveWarning(false);
+        } catch {
+            updateSaveWarning(true);
+        }
     }, [draft, store]);
 
-    return [draft, setDraft] as const;
+    return [draft, setDraft, draftSaveFailed] as const;
 }
 
 type DraftLike = Omit<Partial<GenerateDraft>, 'model'> & {

@@ -60,7 +60,9 @@ export function useAppController() {
         loadOnMount: !archiveManifestUrl,
     });
     const [generateTransferKey, setGenerateTransferKey] = useState(0);
-    const [generateBusy, setGenerateBusy] = useState(false);
+    const [generateStatus, setGenerateStatus] = useState({ busy: true, unsaved: false });
+    const [pendingAction, setPendingAction] = useState<{ perform: () => void | Promise<void>; clear: boolean } | null>(null);
+    const [transferring, setTransferring] = useState(false);
     const [editorBusy, setEditorBusy] = useState(false);
     const [editingImageOverride, setEditingImage] = useState<ArchiveImage | null>(null);
     const [savedEditorImageId, setSavedEditorImageId] = useLocalStorage<string | null>('editor_image_id', null);
@@ -230,20 +232,13 @@ export function useAppController() {
         setEditorReplay(null);
     }, [addToast, changeView, editingImage, editorLineageSource, publishSavedImage, refresh, setEditorLineageSource, setSavedEditorImageId]);
 
-    const createSimilar = useCallback(async (image: ArchiveImage) => {
-        if (generateBusy) {
-            addToast('Wait for the current generation to finish before loading another image.', 'info');
+    const replaceResults = useCallback((perform: () => void | Promise<void>, clear = false) => {
+        if (generateStatus.unsaved) {
+            setPendingAction({ perform, clear });
             return;
         }
-        try {
-            await transferSimilarFromArchive(image, generateSessionStore, lineageStore);
-            setGenerateTransferKey((key) => key + 1);
-            changeView('generate');
-            addToast('Settings & references transferred', 'info');
-        } catch (error) {
-            notifyError(error, 'Failed to transfer image settings');
-        }
-    }, [addToast, changeView, generateBusy, notifyError]);
+        return perform();
+    }, [generateStatus.unsaved]);
 
     const lineageNavigator = useMemo(() => createLineageNavigator({
         lineageStore,
@@ -251,24 +246,34 @@ export function useAppController() {
         findImage: (id) => archiveStore.get(id),
     }), []);
 
-    const replayGenerateFromLineageStep = useCallback(async (stepId: string) => {
-        if (generateBusy) {
-            addToast('Wait for the current generation to finish before replaying a step.', 'info');
+    const requestGenerateTransfer = useCallback((source: ArchiveImage | string) => {
+        if (generateStatus.busy) {
+            addToast('Wait for the current generation to finish before loading another image.', 'info');
             return;
         }
-        try {
-            const outcome = await lineageNavigator.replayIntoGenerate(stepId);
-            if (outcome.status === 'unavailable') {
-                notifyError(new Error(outcome.reason), 'Replay unavailable');
-                return;
+        return replaceResults(async () => {
+            setTransferring(true);
+            try {
+                if (typeof source === 'string') {
+                    const outcome = await lineageNavigator.replayIntoGenerate(source);
+                    if (outcome.status === 'unavailable') {
+                        notifyError(new Error(outcome.reason), 'Replay unavailable');
+                        return;
+                    }
+                    addToast('Lineage step loaded into Generate', 'info');
+                } else {
+                    await transferSimilarFromArchive(source, generateSessionStore, lineageStore);
+                    addToast('Settings & references transferred', 'info');
+                }
+                setGenerateTransferKey((key) => key + 1);
+                changeView('generate');
+            } catch (error) {
+                notifyError(error, typeof source === 'string' ? 'Failed to replay lineage step' : 'Failed to transfer image settings');
+            } finally {
+                setTransferring(false);
             }
-            setGenerateTransferKey((key) => key + 1);
-            changeView('generate');
-            addToast('Lineage step loaded into Generate', 'info');
-        } catch (error) {
-            notifyError(error, 'Failed to replay lineage step');
-        }
-    }, [addToast, changeView, generateBusy, lineageNavigator, notifyError]);
+        });
+    }, [addToast, changeView, generateStatus.busy, lineageNavigator, notifyError, replaceResults]);
 
     const replayEditorFromLineageStep = useCallback(async (stepId: string) => {
         if (editorBusy) {
@@ -293,6 +298,7 @@ export function useAppController() {
     }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, setEditorLineageSource, setSavedEditorImageId]);
 
     const forkFromLineageStep = useCallback(async (stepId: string) => {
+        setTransferring(true);
         try {
             const outcome = await lineageNavigator.fork(stepId);
             if (outcome.status === 'unavailable') {
@@ -300,7 +306,7 @@ export function useAppController() {
                 return;
             }
             if (outcome.destination === 'generate') {
-                await replayGenerateFromLineageStep(stepId);
+                await requestGenerateTransfer(stepId);
                 return;
             }
             if (editorBusy) {
@@ -315,8 +321,10 @@ export function useAppController() {
             addToast('Next Editor save will branch from this lineage step', 'info');
         } catch (error) {
             notifyError(error, 'Failed to fork from lineage step');
+        } finally {
+            setTransferring(false);
         }
-    }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, replayGenerateFromLineageStep, setEditorLineageSource, setSavedEditorImageId]);
+    }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, requestGenerateTransfer, setEditorLineageSource, setSavedEditorImageId]);
 
     const archiveController = useArchiveController({
         active: currentView === 'archive',
@@ -324,7 +332,7 @@ export function useAppController() {
         onLoadError,
         onDeleteImages: deleteImages,
         onEditImage: editImage,
-        onCreateSimilar: createSimilar,
+        onCreateSimilar: requestGenerateTransfer,
     });
 
     return {
@@ -334,12 +342,24 @@ export function useAppController() {
         archiveController,
         changeView,
         removeToast,
-        replayGenerateFromLineageStep,
+        replayGenerateFromLineageStep: requestGenerateTransfer,
+        transferring,
+        unsavedResultsProps: {
+            isOpen: pendingAction !== null,
+            title: pendingAction?.clear ? 'Clear unsaved results?' : 'Replace unsaved results?',
+            confirmText: pendingAction?.clear ? 'Clear results' : 'Continue',
+            onCancel: () => setPendingAction(null),
+            onConfirm: async () => {
+                await pendingAction?.perform();
+                setPendingAction(null);
+            },
+        },
         replayEditorFromLineageStep,
         forkFromLineageStep,
         generateViewProps: {
             isActive: currentView === 'generate',
-            onBusyChange: setGenerateBusy,
+            onStatusChange: setGenerateStatus,
+            onReplaceResults: replaceResults,
             onOpenSettings: () => changeView('settings'),
             getProviderCredential: getCredential,
             localReasoning,

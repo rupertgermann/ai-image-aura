@@ -130,3 +130,122 @@ test('an exported Autopilot run replays each iteration from current and legacy Z
         }
     }
 });
+
+test('Archive transfers protect a partially saved batch through reload, download and save', async ({ page }, testInfo) => {
+    await page.route('https://api.openai.com/v1/images/generations', route => route.fulfill({
+        json: { data: [{ b64_json: dot.split(',')[1] }] },
+    }));
+    await page.route('https://api.openai.com/v1/images/edits', route => route.fulfill({
+        json: { data: [dot, squares].map(url => ({ b64_json: url.split(',')[1] })) },
+    }));
+    await page.reload();
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    const prompt = page.getByLabel('Prompt', { exact: true });
+    const details = page.getByRole('dialog', { name: 'Image details' });
+    const openSource = async (action: string) => {
+        await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+        await page.getByRole('button', { name: 'Open image: Original', exact: true }).click();
+        await details.getByRole('button', { name: action, exact: true }).click();
+    };
+    await prompt.fill('Original');
+    await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+    await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
+    await openSource('Load in Generate');
+    await expect(page.getByRole('heading', { name: 'Generate', exact: true })).toBeVisible();
+
+    await prompt.fill('Two variations');
+    await page.getByLabel('Add reference images').setInputFiles({ name: 'squares.png', mimeType: 'image/png', buffer: fixture });
+    await page.getByLabel('BATCH SIZE', { exact: true }).selectOption('2');
+    const generatePair = page.getByRole('button', { name: 'Generate 2 images', exact: true });
+    const first = page.locator('.result-slot-card').filter({ has: page.getByAltText('Generated result 1') });
+    const second = page.locator('.result-slot-card').filter({ has: page.getByAltText('Generated result 2') });
+    const saveFirst = async () => {
+        await generatePair.click();
+        await first.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(first.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
+    };
+    await saveFirst();
+    const warning = page.getByRole('dialog', { name: 'Replace unsaved results?' });
+    for (const action of ['Create Similar', 'Load in Generate', 'Fork from this step']) {
+        await openSource(action);
+        await expect(warning).toBeVisible();
+        await warning.getByRole('button', { name: 'Keep results' }).click();
+    }
+
+    await page.reload();
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await expect(prompt).toHaveValue('Two variations');
+    await expect(page.getByAltText('Reference 1', { exact: true })).toHaveJSProperty('naturalWidth', 128);
+    await expect(first.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
+    const download = page.waitForEvent('download');
+    await second.getByRole('button', { name: 'Download' }).click();
+    const file = testInfo.outputPath('kept-result.png');
+    await (await download).saveAs(file);
+    expect(await readFile(file)).toEqual(fixture);
+    await second.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'All saved' })).toBeDisabled();
+    await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+    const variations = page.getByRole('button', { name: 'Open image: Two variations', exact: true });
+    await expect(variations).toHaveCount(2);
+    await variations.first().click();
+    await expect(details.locator('.modal-image')).toHaveJSProperty('naturalWidth', 128);
+    await expect(details.getByText('From: Prompt: Original', { exact: true })).toBeVisible();
+    await expect(details.getByAltText('Reference 1')).toHaveAttribute('src', squares);
+    await page.keyboard.press('Escape');
+
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await saveFirst();
+    await openSource('Create Similar');
+    await warning.getByRole('button', { name: 'Continue' }).click();
+    await expect(prompt).toHaveValue('Original');
+    await expect(page.getByAltText(/^Generated result/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Remove reference/ })).toHaveCount(0);
+});
+
+test('Generate keeps the draft usable at storage quota and resumes saving after space is freed', async ({ page }, testInfo) => {
+    await page.route('https://api.openai.com/v1/images/generations', route => route.fulfill({
+        json: { data: [{ b64_json: squares.split(',')[1] }] },
+    }));
+    await page.reload();
+    const prompt = page.getByLabel('Prompt', { exact: true });
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await prompt.fill('Four squares');
+    await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+    await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
+
+    await page.evaluate(() => {
+        // Leave fewer than 16 characters available without assuming an exact quota.
+        let used = 0;
+        for (let size = 8 * 1024 * 1024; size >= 16; size /= 2) {
+            try {
+                localStorage.setItem('test-filler', 'x'.repeat(used + size));
+                used += size;
+            } catch (error) {
+                if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error;
+            }
+        }
+    });
+    const edit = 'Four squares on a pale blue background';
+    await prompt.fill(edit);
+    const warning = page.getByRole('alert').filter({ hasText: /draft.*reload/i });
+    await expect(warning).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('draft-quota-warning.png') });
+    await nav.getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Open image: Four squares', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Image details' }).locator('.modal-image')).toHaveJSProperty('naturalWidth', 128);
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button', { name: 'Generate', exact: true }).click();
+    await expect(prompt).toHaveValue(edit);
+    await expect(warning).toBeVisible();
+
+    await page.evaluate(() => localStorage.removeItem('test-filler'));
+    const recovered = edit + ' with a gold border';
+    await prompt.fill(recovered);
+    await expect(warning).toBeHidden();
+    await page.reload();
+    await expect(prompt).toHaveValue(recovered);
+    await expect(warning).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('draft-recovered.png') });
+});
