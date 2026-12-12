@@ -208,10 +208,14 @@ class LocalArchiveStore implements ArchiveStore {
             return null;
         }
 
-        // Older Auto results and recovered images used a square stand-in. Editable
-        // layers already have their own canvas and must keep their coordinate system.
+        // Before recoveryPlaceholder existed these defaults were also used for orphans.
+        // They warrant checking the pixels, never permission to replace the record.
+        const legacyRecovery = record.prompt === 'Recovered image' && record.aspectRatio === '1024x1024'
+            && record.quality === 'high' && record.background === 'transparent'
+            && !record.actualParameters && record.referenceIds.length === 0;
+        const recoveredSize = record.recoveryPlaceholder || legacyRecovery;
         const placeholder = record.width === 1024 && record.height === 1024
-            && (record.aspectRatio === 'auto' || record.recoveryPlaceholder);
+            && (record.aspectRatio === 'auto' || recoveredSize);
         const unknown = (record.width ?? 0) <= 0 || (record.height ?? 0) <= 0;
         const measured = !layerStack?.layers.length && (placeholder || unknown)
             ? await readImageSize(resolvedImageUrl) : undefined;
@@ -221,7 +225,7 @@ class LocalArchiveStore implements ArchiveStore {
             url: resolvedImageUrl,
             prompt: record.prompt,
             quality: record.quality,
-            aspectRatio: record.recoveryPlaceholder && measured ? `${measured.width}x${measured.height}` : record.aspectRatio,
+            aspectRatio: recoveredSize && measured ? `${measured.width}x${measured.height}` : record.aspectRatio,
             background: record.background,
             timestamp: record.timestamp,
             model: record.model,
