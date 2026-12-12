@@ -531,7 +531,7 @@ const EditorView: React.FC<EditorViewProps> = ({
         );
     }
 
-    const captionRun = draft?.aiTransformProvenance?.localRun ?? image.actualParameters?.localEdit;
+    const captionRun = draft?.pendingAiTransforms?.at(-1)?.localRun ?? image.actualParameters?.localEdit;
     const referenceToView = viewingReferenceIndex === null ? undefined : referencePreviews[viewingReferenceIndex];
     const currentEditModelIsOffered = editModelChoices.some(({ slug }) => slug === aiEditModel);
 

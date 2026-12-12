@@ -198,7 +198,11 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         }, false);
     }, [commitDraft, draft]);
 
-    const mutateLayerStack = useCallback((nextLayerStack: EditorDraft['layerStack'], nextSelection?: string[]) => {
+    const mutateLayerStack = useCallback((
+        nextLayerStack: EditorDraft['layerStack'],
+        nextSelection?: string[],
+        pendingAiTransforms = draft?.pendingAiTransforms,
+    ) => {
         if (!draft || nextLayerStack === draft.layerStack) {
             return;
         }
@@ -213,6 +217,7 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
         commitDraft({
             ...draft,
             layerStack: nextLayerStack,
+            pendingAiTransforms,
             selectedLayerIds,
             primarySelectedLayerId,
         });
@@ -397,13 +402,21 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
             if (!editableLayerIds.length) return;
             const result = duplicateLayers(draft.layerStack, editableLayerIds, makeId);
-            mutateLayerStack(result.layerStack, result.duplicatedIds);
+            const transforms = draft.pendingAiTransforms?.map((edit) => {
+                const copies = edit.resultLayerIds.flatMap((id) => result.copyIds.get(id) ?? []);
+                return copies.length ? { ...edit, resultLayerIds: [...edit.resultLayerIds, ...copies] } : edit;
+            });
+            mutateLayerStack(result.layerStack, result.duplicatedIds, transforms);
         },
         deleteSelectedLayers: () => {
             if (!draft) return;
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
             if (!editableLayerIds.length) return;
-            mutateLayerStack(deleteLayers(draft.layerStack, editableLayerIds));
+            const transforms = draft.pendingAiTransforms?.flatMap((edit) => {
+                const resultLayerIds = edit.resultLayerIds.filter((id) => !editableLayerIds.includes(id));
+                return resultLayerIds.length ? [{ ...edit, resultLayerIds }] : [];
+            });
+            mutateLayerStack(deleteLayers(draft.layerStack, editableLayerIds), undefined, transforms);
         },
         moveSelectedLayer: (direction: -1 | 1) => {
             if (!draft?.primarySelectedLayerId) return;

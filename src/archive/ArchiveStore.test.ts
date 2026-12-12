@@ -18,6 +18,10 @@ class InMemoryArchiveMetadataPort {
         return Array.from(this.records.values());
     }
 
+    async listSummaries() {
+        return Array.from(this.records.values(), (record) => ({ ...record, inline: record.storedUrl.startsWith('data:') }));
+    }
+
     async get(id: string) {
         return this.records.get(id) ?? null;
     }

@@ -1,5 +1,5 @@
 import { SQLocal } from 'sqlocal';
-import type { ArchiveImage, ArchiveLayerStack } from '../db/types';
+import type { ArchiveImage, ArchiveImageSummary, ArchiveLayerStack } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
 import { OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
@@ -109,6 +109,18 @@ export class SQLiteArchiveMetadataPort {
         return row ? toArchiveMetadataRecord(row) : null;
     }
 
+    async listSummaries() {
+        await this.init();
+        const rows = await this.sql.sql<ArchiveSummaryRow & { has_inline_image: number }>`
+            SELECT id, prompt, quality, timestamp, favorite, cost_ledger, substr(url, 1, 5) = 'data:' AS has_inline_image
+            FROM images ORDER BY timestamp DESC
+        `;
+        return rows.map((row) => ({
+            ...toArchiveSummary(row),
+            inline: row.has_inline_image === 1,
+        }));
+    }
+
     async setFavorite(id: string, favorite: boolean): Promise<void> {
         await this.init();
         const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : null} WHERE id = ${id} RETURNING id`;
@@ -123,24 +135,32 @@ export class SQLiteArchiveMetadataPort {
     }
 }
 
-function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
+type ArchiveSummaryRow = Pick<ArchiveImageRow, 'id' | 'prompt' | 'quality' | 'timestamp' | 'favorite' | 'cost_ledger'>;
+
+function toArchiveSummary(row: ArchiveSummaryRow): ArchiveImageSummary {
     return {
         id: row.id,
-        storedUrl: row.url,
         prompt: row.prompt,
         quality: row.quality,
+        timestamp: row.timestamp,
+        favorite: parseFavorite(row.favorite),
+        costLedger: parseCostLedger(row.cost_ledger),
+    };
+}
+
+function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
+    return {
+        ...toArchiveSummary(row),
+        storedUrl: row.url,
         aspectRatio: row.aspectRatio,
         background: row.background,
-        timestamp: row.timestamp,
         model: row.model,
         width: optionalNumber(row.width),
         height: optionalNumber(row.height),
-        favorite: parseFavorite(row.favorite),
         style: row.style,
         lighting: row.lighting,
         palette: row.palette,
         actualParameters: parseActualParameters(row.actual_parameters),
-        costLedger: parseCostLedger(row.cost_ledger),
         referenceIds: parseReferenceIds(row.ref_ids),
         layerStack: parseLayerStack(row.layer_stack),
     };
