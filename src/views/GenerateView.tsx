@@ -1,5 +1,5 @@
 import type { GenerationSaveRequest } from '../archive/saveArchiveImage';
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Loader2, Download, Archive, Trash2, Upload, X, ImagePlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ArchiveImage } from '../db/types';
 import { generateSessionStore, getActiveGenerateModel, getImageModelDraftKey, useGenerateDraft, type GenerateDraft } from '../generate-session/GenerateSession';
@@ -336,6 +336,18 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const activeModelControls: Record<string, string | number> = { ...getActiveGenerateModel(draft).controls };
     const successfulBatchResults = currentBatchResults.filter((result) => result.status === 'success');
     const hasUnsavedSuccessfulBatchResults = successfulBatchResults.some((result) => !result.isSaved);
+    const [referenceSaveFailed, setReferenceSaveFailed] = useState(false);
+    const persistSelectedReferences = useEffectEvent(() => {
+        if (!referencesEdited.current || !hasUnsavedSuccessfulBatchResults) return;
+        void generateSessionStore.saveDraftReferences(referenceCollection.serialize).then(
+            () => setReferenceSaveFailed(false),
+            () => setReferenceSaveFailed(true),
+        );
+    });
+    useEffect(() => {
+        persistSelectedReferences();
+    }, [referenceImages]);
+
     const busy = loading || saving || translatingGoal || restoreStatus === 'pending';
     const unsaved = restoreStatus === 'failed' ? null : hasUnsavedSuccessfulBatchResults;
     useLayoutEffect(() => {
@@ -451,7 +463,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             onChange={(e) => updateDraft({ prompt: e.target.value })}
                             className="prompt-input"
                         />
-                        {draftSaveFailed && (
+                        {(draftSaveFailed || referenceSaveFailed) && (
                             <p role="alert" className="info-message">
                                 Couldn’t save this draft in your browser. You may lose recent changes if you reload.
                             </p>

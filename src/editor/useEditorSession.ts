@@ -423,11 +423,11 @@ export function useEditorSession(image: ArchiveImage | null, effectTarget: Effec
             if (!draft) return;
             const editableLayerIds = getEditableLayerIds(draft.layerStack, draft.selectedLayerIds);
             if (!editableLayerIds.length) return;
-            const transforms = draft.pendingAiTransforms?.flatMap((edit) => {
-                const resultLayerIds = edit.resultLayerIds.filter((id) => !editableLayerIds.includes(id));
-                return resultLayerIds.length ? [{ ...edit, resultLayerIds }] : [];
-            });
-            mutateLayerStack(deleteLayers(draft.layerStack, editableLayerIds), undefined, transforms);
+            const remaining = deleteLayers(draft.layerStack, editableLayerIds);
+            // Keep the original result identity while a copy survives, even if another tab saves the original.
+            const transforms = draft.pendingAiTransforms?.filter(edit =>
+                remaining.layers.some(layer => edit.resultLayerIds.includes(layer.id)));
+            mutateLayerStack(remaining, undefined, transforms);
         },
         moveSelectedLayer: (direction: -1 | 1) => {
             if (!draft?.primarySelectedLayerId) return;

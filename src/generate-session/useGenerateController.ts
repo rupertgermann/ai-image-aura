@@ -344,12 +344,15 @@ export function useGenerateController({
         ? latestIteration?.imageDataUrl ?? autopilotPreview.previousImageUrl
         : getFirstSuccessfulResultSlot(currentBatchResults)?.imageUrl ?? null;
 
-    const adoptBatch = useCallback(async (next: DisplayedBatch, persistedDraft = next.snapshot.draft) => {
+    const adoptBatch = useCallback(async (next: DisplayedBatch, savedSlotsDraft?: GenerateRunDraft) => {
         if (restorationRef.current?.session === session) restorationRef.current.batch = null;
         setRestoreStatus(status => status === 'failed' ? 'ready' : status);
         setDisplayedBatch(next);
         setAutopilotPreview(null);
-        await session.saveCurrentBatch({ ...next.snapshot, draft: persistedDraft });
+        await session.saveCurrentBatch(
+            { ...next.snapshot, draft: savedSlotsDraft ?? next.snapshot.draft },
+            savedSlotsDraft ? 'saved-slots' : 'new',
+        );
     }, [session]);
 
     const updateDraft = useCallback((patch: Partial<GenerateDraft>) => {
@@ -394,8 +397,9 @@ export function useGenerateController({
                 return;
             }
             const batch = await batchReady;
-            if (active && restoration.batch && batch?.references?.length && hasUnsavedSuccessfulResults(batch.results)) {
-                replaceReferences(batch.references);
+            const selection = batch?.draftReferences ?? batch?.references;
+            if (active && restoration.batch && batch && selection?.length && hasUnsavedSuccessfulResults(batch.results)) {
+                replaceReferences(selection);
             }
         }).catch(() => {
             if (!active) return;

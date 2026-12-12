@@ -229,6 +229,12 @@ test('a newer draft in another tab retains its filter without charging a saved t
     const second = await context.newPage();
     await second.goto('/');
     await expect(second.locator('.layer-name')).toHaveCount(2);
+    await second.locator('.layer-name').getByText('AI result', { exact: true }).click();
+    await second.getByTitle('Duplicate selected layers', { exact: true }).click();
+    await expect(second.locator('.layer-name')).toHaveCount(3);
+    await second.locator('.layer-name').getByText('AI result', { exact: true }).click();
+    await second.getByTitle('Delete selected layers', { exact: true }).click();
+    await expect(second.locator('.layer-name')).toHaveCount(2);
     const brightness = second.getByRole('slider', { name: 'Brightness', exact: true });
     await brightness.fill('115');
     await expect.poll(() => second.evaluate(async (id) => {
