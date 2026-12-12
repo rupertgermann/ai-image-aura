@@ -1,6 +1,4 @@
-import { archiveMetadataPort } from '../db/AuraPersistence';
-import type { ArchiveMetadataRecord } from './ArchiveStore';
-import { lineageStore, type LineageStore } from '../lineage/LineageStore';
+import { archiveMetadataPort, lineageMetadataPort } from '../db/AuraPersistence';
 import { storage, type StorageProvider } from '../services/StorageService';
 import { getArchiveImageBlobKey } from './ArchiveAssets';
 import {
@@ -10,20 +8,18 @@ import {
     parseLineageManifest,
 } from './ArchiveManifest';
 
-interface ArchiveMetadataPort {
-    save(record: ArchiveMetadataRecord): Promise<void>;
-}
-
 interface RecoveryDeps {
-    metadata?: ArchiveMetadataPort;
+    metadata?: Pick<typeof archiveMetadataPort, 'recover'>;
     blobs?: Pick<StorageProvider, 'load'>;
-    lineage?: Pick<LineageStore, 'save'>;
+    lineage?: Pick<typeof lineageMetadataPort, 'insertIfAbsent'>;
 }
 
 export interface ArchiveManifestRecoverySummary {
     restoredImages: number;
     skippedMissingImageBlobs: string[];
     restoredLineageSteps: number;
+    conflictingImageIds: string[];
+    conflictingStepIds: string[];
 }
 
 export async function recoverArchiveMetadataFromManifests(
@@ -33,11 +29,14 @@ export async function recoverArchiveMetadataFromManifests(
 ): Promise<ArchiveManifestRecoverySummary> {
     const metadata = deps.metadata ?? archiveMetadataPort;
     const blobs = deps.blobs ?? storage;
-    const lineage = deps.lineage ?? lineageStore;
+    const lineage = deps.lineage ?? lineageMetadataPort;
     const archiveManifest = parseArchiveManifest(archiveManifestValue);
     const lineageManifest = lineageManifestValue ? parseLineageManifest(lineageManifestValue) : createEmptyLineageManifest();
     const skippedMissingImageBlobs: string[] = [];
+    const conflictingImageIds: string[] = [];
+    const conflictingStepIds: string[] = [];
     let restoredImages = 0;
+    let restoredLineageSteps = 0;
 
     for (const image of archiveManifest.images) {
         const imageUrl = await blobs.load(getArchiveImageBlobKey(image.id));
@@ -46,7 +45,7 @@ export async function recoverArchiveMetadataFromManifests(
             continue;
         }
 
-        await metadata.save({
+        const restored = await metadata.recover({
             id: image.id,
             storedUrl: image.id,
             prompt: image.prompt,
@@ -66,16 +65,20 @@ export async function recoverArchiveMetadataFromManifests(
             referenceIds: image.references.map((_, index) => index),
             layerStack: image.layerStack ? createLayerStackMetadata(image.layerStack) : undefined,
         });
-        restoredImages += 1;
+        if (restored) restoredImages++;
+        else conflictingImageIds.push(image.id);
     }
 
     for (const step of lineageManifest.steps) {
-        await lineage.save(step);
+        if (await lineage.insertIfAbsent(step)) restoredLineageSteps++;
+        else conflictingStepIds.push(step.id);
     }
 
     return {
         restoredImages,
         skippedMissingImageBlobs,
-        restoredLineageSteps: lineageManifest.steps.length,
+        restoredLineageSteps,
+        conflictingImageIds,
+        conflictingStepIds,
     };
 }

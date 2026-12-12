@@ -6,6 +6,7 @@ type ArchiveOperation = 'load' | 'save' | 'delete';
 
 interface UseImageArchiveOptions {
     store?: ArchiveStore;
+    loadOnMount?: boolean;
     onError?: (error: Error, operation: ArchiveOperation) => void;
 }
 
@@ -87,8 +88,8 @@ export function useImageArchive(options: UseImageArchiveOptions = {}) {
     };
 
     useEffect(() => {
-        loadImages();
-    }, [loadImages]);
+        if (options.loadOnMount !== false) void loadImages();
+    }, [loadImages, options.loadOnMount]);
 
     return { images, loading, error, setFavorite, publishSavedImage, deleteImage, refresh: loadImages };
 }
