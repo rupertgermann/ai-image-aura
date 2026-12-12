@@ -1,17 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { filterArchiveImages } from '../hooks/useImageArchive';
-import type { ArchiveImage } from '../db/types';
+import { archiveStore } from './ArchiveStore';
+import type { ArchiveImage, ArchiveImageSummary } from '../db/types';
 
 interface UseArchiveControllerOptions {
-    images: ArchiveImage[];
+    active: boolean;
+    images: ArchiveImageSummary[];
+    onLoadError: (error: Error) => void;
     onDeleteImages: (ids: string[]) => Promise<void>;
     onEditImage: (image: ArchiveImage) => void;
     onCreateSimilar: (image: ArchiveImage) => Promise<void> | void;
 }
 
 export function useArchiveController({
+    active,
     images,
+    onLoadError,
     onDeleteImages,
     onEditImage,
     onCreateSimilar,
@@ -20,7 +25,11 @@ export function useArchiveController({
     const [favoritesOnly, setFavoritesOnly] = useLocalStorage('archive_favorites_only', false);
     const filteredImages = useMemo(() => filterArchiveImages(images, { search, favoritesOnly }), [images, search, favoritesOnly]);
     const [selectedIdsState, setSelectedIdsState] = useState<Set<string>>(new Set());
-    const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+    const [detail, setDetail] = useState<ArchiveImage | null>(null);
+    const openRequest = useRef(0);
+    useLayoutEffect(() => {
+        if (!active) openRequest.current++;
+    }, [active]);
     const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
     const imageIds = useMemo(() => new Set(images.map((image) => image.id)), [images]);
 
@@ -29,10 +38,8 @@ export function useArchiveController({
         [imageIds, selectedIdsState],
     );
 
-    const selectedImage = useMemo(
-        () => images.find((image) => image.id === selectedImageId) ?? null,
-        [images, selectedImageId],
-    );
+    const summary = detail && images.find((image) => image.id === detail.id);
+    const selectedImage = detail && summary ? { ...detail, favorite: summary.favorite } : null;
 
     const toggleSelection = (id: string) => {
         setSelectedIdsState((currentSelectedIds) => {
@@ -73,17 +80,29 @@ export function useArchiveController({
         });
     };
 
-    const openImage = (image: ArchiveImage) => {
-        setSelectedImageId(image.id);
-    };
-
     const closeImage = () => {
-        setSelectedImageId(null);
+        openRequest.current++;
+        setDetail(null);
     };
 
     const editImage = (image: ArchiveImage) => {
-        setSelectedImageId(null);
+        closeImage();
         onEditImage(image);
+    };
+
+    const openImage = async ({ id }: ArchiveImageSummary, edit = false) => {
+        const request = ++openRequest.current;
+        try {
+            const image = await archiveStore.get(id);
+            if (request !== openRequest.current) return;
+            if (!image) throw new Error('Archive image no longer exists');
+            if (edit) editImage(image);
+            else setDetail(image);
+        } catch (error) {
+            if (request === openRequest.current) {
+                onLoadError(error instanceof Error ? error : new Error('Failed to load image'));
+            }
+        }
     };
 
     const createSimilar = async () => {
@@ -91,7 +110,7 @@ export function useArchiveController({
             return;
         }
 
-        setSelectedImageId(null);
+        closeImage();
         await onCreateSimilar(selectedImage);
     };
 
@@ -101,6 +120,7 @@ export function useArchiveController({
             return;
         }
 
+        openRequest.current++;
         setPendingDeleteIds(nextIds);
     };
 
@@ -119,8 +139,8 @@ export function useArchiveController({
             return remainingSelectedIds;
         });
 
-        if (selectedImageId && idsToDelete.includes(selectedImageId)) {
-            setSelectedImageId(null);
+        if (selectedImage && idsToDelete.includes(selectedImage.id)) {
+            closeImage();
         }
     };
 
@@ -135,7 +155,7 @@ export function useArchiveController({
 
         const currentIndex = filteredImages.findIndex((image) => image.id === selectedImage.id);
         if (currentIndex > 0) {
-            setSelectedImageId(filteredImages[currentIndex - 1].id);
+            void openImage(filteredImages[currentIndex - 1]);
         }
     };
 
@@ -146,7 +166,7 @@ export function useArchiveController({
 
         const currentIndex = filteredImages.findIndex((image) => image.id === selectedImage.id);
         if (currentIndex >= 0 && currentIndex < filteredImages.length - 1) {
-            setSelectedImageId(filteredImages[currentIndex + 1].id);
+            void openImage(filteredImages[currentIndex + 1]);
         }
     };
 

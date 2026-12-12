@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveController } from '../archive/useArchiveController';
 import { recoverArchiveMetadataFromManifests } from '../archive/recoverArchiveMetadata';
-import type { ArchiveImage } from '../db/types';
+import { archiveStore } from '../archive/ArchiveStore';
+import type { ArchiveImage, ArchiveImageSummary } from '../db/types';
 import { generateSessionStore, transferSimilarFromArchive } from '../generate-session/GenerateSession';
 import { useAppNotifications } from './useAppNotifications';
 import { useAppPreferences } from './useAppPreferences';
-import { useImageArchive } from '../hooks/useImageArchive';
+import { useArchiveImage, useImageArchive } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { initializeAuraPersistence } from '../db/AuraPersistence';
 import { saveArchiveImage, type EditorSaveContext, type GenerationSaveRequest } from '../archive/saveArchiveImage';
@@ -45,7 +46,10 @@ export function useAppController() {
     const [editorBusy, setEditorBusy] = useState(false);
     const [editingImageOverride, setEditingImage] = useState<ArchiveImage | null>(null);
     const [savedEditorImageId, setSavedEditorImageId] = useLocalStorage<string | null>('editor_image_id', null);
-    const editingImage = editingImageOverride ?? images.find((image) => image.id === savedEditorImageId) ?? null;
+    const onLoadError = useCallback((error: Error) => handleArchiveError(error, 'load'), [handleArchiveError]);
+    const restoreId = !editingImageOverride && images.some((image) => image.id === savedEditorImageId) ? savedEditorImageId : null;
+    const restoredImage = useArchiveImage(restoreId, onLoadError);
+    const editingImage = editingImageOverride ?? restoredImage ?? null;
     const [editorLineageSource, setEditorLineageSource] = useLocalStorage<{ archiveImageId: string; stepId: string } | null>('editor_lineage_source', null);
     const [editorReplay, setEditorReplay] = useState<EditorReplay | null>(null);
     const [completionNotificationReadiness, setCompletionNotificationReadiness] = useState<CompletionNotificationReadiness>(
@@ -133,7 +137,7 @@ export function useAppController() {
         addToast(ids.length === 1 ? 'Image deleted permanently' : `${ids.length} images deleted permanently`, 'info');
     }, [addToast, deleteImage]);
 
-    const toggleFavorite = useCallback(async (image: ArchiveImage) => {
+    const toggleFavorite = useCallback(async (image: ArchiveImageSummary) => {
         const nextFavorite = !image.favorite;
         await setFavorite(image.id, nextFavorite);
         addToast(nextFavorite ? 'Added to favorites' : 'Removed from favorites', 'info');
@@ -199,8 +203,8 @@ export function useAppController() {
     const lineageNavigator = useMemo(() => createLineageNavigator({
         lineageStore,
         sessionStore: generateSessionStore,
-        findImage: (archiveImageId) => images.find((entry) => entry.id === archiveImageId) ?? null,
-    }), [images]);
+        findImage: (id) => archiveStore.get(id),
+    }), []);
 
     const replayGenerateFromLineageStep = useCallback(async (stepId: string) => {
         if (generateBusy) {
@@ -270,7 +274,9 @@ export function useAppController() {
     }, [addToast, changeView, editorBusy, lineageNavigator, notifyError, replayGenerateFromLineageStep, setEditorLineageSource, setSavedEditorImageId]);
 
     const archiveController = useArchiveController({
+        active: currentView === 'archive',
         images,
+        onLoadError,
         onDeleteImages: deleteImages,
         onEditImage: editImage,
         onCreateSimilar: createSimilar,
@@ -311,7 +317,8 @@ export function useAppController() {
             onOpenGenerate: () => changeView('generate'),
             selectedIds: archiveController.selectedIds,
             onDeleteImage: (id: string) => archiveController.requestDelete([id]),
-            onEditImage: archiveController.editImage,
+            onEditImage: (image: ArchiveImageSummary) => archiveController.openImage(image, true),
+            onLoadError,
             onOpenImage: archiveController.openImage,
             onToggleFavorite: toggleFavorite,
             onToggleSelection: archiveController.toggleSelection,

@@ -19,7 +19,7 @@ vi.mock('../lineage/LineageStore', () => ({ lineageStore: {
   getByArchiveImageId: async (id:string) => [...ports.steps.values()].filter(s => s.archiveImageId === id),
   save: async (input:Omit<LineageStep,'id'>) => { const step = { ...input, id: `new-${ports.steps.size}` }; ports.steps.set(step.id,step); return step; },
 } }));
-vi.mock('../hooks/useImageArchive', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/useImageArchive')>(), useImageArchive: () => ({ images: [...ports.images.values()], loading: false, error: null, setFavorite: async () => {}, publishSavedImage: () => {}, deleteImage: async () => {}, refresh: async () => {} }) }));
+vi.mock('../hooks/useImageArchive', async importOriginal => ({ ...await importOriginal<typeof import('../hooks/useImageArchive')>(), useArchiveImage: (id: string) => ports.images.get(id) ?? null, useImageArchive: () => ({ images: [...ports.images.values()], loading: false, error: null, setFavorite: async () => {}, publishSavedImage: () => {}, deleteImage: async () => {}, refresh: async () => {} }) }));
 vi.mock('../editor/editorDraftStorage', () => ({ clearEditorDraft: async () => {} }));
 
 import { generateSessionStore } from '../generate-session/GenerateSession';

@@ -40,7 +40,7 @@ test.beforeEach(async ({ context, page, baseURL }) => {
         canvas.width = canvas.height = 128;
         const drawing = canvas.getContext('2d');
         if (!drawing) throw new Error('Canvas unavailable');
-        const urls = ['rgb(160, 160, 160)', 'rgb(220, 40, 40)', 'rgb(40, 80, 220)'].map((color) => {
+        const urls = ['rgb(160, 160, 160)', 'rgb(220, 40, 40)', 'rgb(40, 80, 220)', 'rgb(30, 180, 90)'].map((color) => {
             drawing.fillStyle = color;
             drawing.fillRect(0, 0, 128, 128);
             return canvas.toDataURL();
@@ -54,6 +54,10 @@ test.beforeEach(async ({ context, page, baseURL }) => {
         const image = await archiveStore.save({
             id, prompt, model, url: urls[0], timestamp: '2026-09-29',
             quality: 'medium', aspectRatio: '128x128', background: 'auto', width: 128, height: 128,
+            costLedger: { version: 1, currency: 'USD', items: [{
+                id: 'source', kind: 'image-generation', operation: 'image-generation', provider: 'openai', model,
+                label: 'Image generation', status: 'calculated', currency: 'USD', amountUsd: 0.0011,
+            }] },
         });
         const draft = createEditorDraft(image);
         await saveEditorDraft(id, {
@@ -68,7 +72,9 @@ test.beforeEach(async ({ context, page, baseURL }) => {
         const imageUrl = results[edits++];
         return route.fulfill({ json: {
             data: [{ b64_json: imageUrl.split(',')[1] }],
-            usage: { input_tokens: 10, input_tokens_details: { text_tokens: 10, image_tokens: 0 }, output_tokens: 20 * edits },
+            usage: edits === 3 ? undefined : {
+                input_tokens: 20, input_tokens_details: { text_tokens: 20, image_tokens: 0 }, output_tokens: 20 * edits,
+            },
         } });
     });
     await page.reload();
@@ -123,12 +129,22 @@ for (const restore of ['reload', 'undo', 'redo'] as const) {
                 ? { mode: 'selected-layers', layerCount: 1, includesBaseLayer: false }
                 : { mode: 'whole-composition', layerCount: null, includesBaseLayer: null },
         });
-        expect(step.metadata.costLedger.items).toHaveLength(1);
-        expect(step.metadata.costLedger.items[0]).toMatchObject({
-            kind: 'image-edit', provider: 'openai', model,
-            usage: { inputTextTokens: 10, outputImageTokens: restore === 'redo' ? 40 : 20 },
-        });
-        expect(saved.image.costLedger).toEqual(step.metadata.costLedger);
+        const firstCharge = {
+            kind: 'image-edit', provider: 'openai', model, amountUsd: 0.0007,
+            usage: { inputTextTokens: 20, outputImageTokens: 20 },
+        };
+        const secondCharge = {
+            kind: 'image-edit', provider: 'openai', model, amountUsd: 0.0013,
+            usage: { inputTextTokens: 20, outputImageTokens: 40 },
+        };
+        const edits = restore === 'redo' ? [firstCharge, secondCharge] : [firstCharge];
+        expect(step.metadata.costLedger.items).toMatchObject(edits);
+        expect(saved.image.costLedger.items).toMatchObject([{ id: 'source', amountUsd: 0.0011 }, ...edits]);
+        const costs = page.getByRole('dialog', { name: 'Image details' }).locator('.cost-summary-panel');
+        await expect(costs.locator('.cost-total-row strong')).toHaveText(restore === 'redo' ? '$0.0031' : '$0.0018');
+        await expect(costs.locator('.cost-line-item strong')).toHaveText(restore === 'redo'
+            ? ['$0.0011', '$0.0007', '$0.0013'] : ['$0.0011', '$0.0007']);
+        await costs.screenshot({ path: testInfo.outputPath('archive-costs.png') });
         if (maskDataUrl) expect(step.metadata.aiEdit.transformMask.dataUrl).toBe(maskDataUrl);
         const pixel = await page.evaluate(async (url) => {
             const image = await createImageBitmap(await (await fetch(url)).blob());
@@ -157,4 +173,54 @@ test('deleting the AI result omits its facts when saving the remaining draft', a
     expect(saved.steps[0].metadata.costLedger).toBeUndefined();
     await writeFile(testInfo.outputPath('deleted-result.json'), JSON.stringify(saved, null, 2));
     await page.screenshot({ path: testInfo.outputPath('deleted-result.png'), fullPage: true });
+});
+
+test('copies retain one charge per transform across draft reload and repeated saves', async ({ page }, testInfo) => {
+    const duplicate = page.getByTitle('Duplicate selected layers', { exact: true });
+    const remove = page.getByTitle('Delete selected layers', { exact: true });
+    await applyEdit(page, firstPrompt, 2);
+    await duplicate.click();
+    await expect(page.locator('.layer-name')).toHaveCount(3);
+    await applyEdit(page, secondPrompt, 4);
+    await remove.click();
+    await expect(page.locator('.layer-name')).toHaveCount(3);
+
+    const lastPrompt = 'Make the artwork green';
+    await applyEdit(page, lastPrompt, 4);
+    await duplicate.click();
+    await expect(page.locator('.layer-name')).toHaveCount(5);
+    await page.locator('.layer-name').getByText('AI result', { exact: true }).first().click();
+    await remove.click();
+    await expect(page.locator('.layer-name')).toHaveCount(4);
+    await page.reload();
+    await expect(page.locator('.layer-name')).toHaveCount(4);
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    const saved = await readSavedImage(page);
+    await writeFile(testInfo.outputPath('partial-costs.json'), JSON.stringify(saved, null, 2));
+    const edits = [
+        { kind: 'image-edit', status: 'calculated', amountUsd: 0.0007 },
+        { kind: 'image-edit', status: 'unavailable' },
+    ];
+    expect(saved.image.costLedger.items).toMatchObject([{ id: 'source' }, ...edits]);
+    expect(saved.steps).toMatchObject([{
+        stepType: 'ai-edit',
+        metadata: { aiEdit: { prompt: lastPrompt }, aiResultLayerName: 'AI result copy', costLedger: { items: edits } },
+    }]);
+
+    await page.getByRole('button', { name: `Open image: ${imagePrompt}`, exact: true }).click();
+    const details = page.getByRole('dialog', { name: 'Image details' });
+    await expect(details.locator('.cost-line-item strong')).toHaveText(['$0.0011', '$0.0007', 'Unavailable']);
+    await details.locator('.cost-summary-panel').screenshot({ path: testInfo.outputPath('partial-costs.png') });
+    await details.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.locator('.layer-name')).toHaveCount(4);
+    await page.getByRole('slider', { name: 'Brightness', exact: true }).fill('110');
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Archive', exact: true })).toBeVisible();
+    const resaved = await readSavedImage(page);
+    await writeFile(testInfo.outputPath('resaved.json'), JSON.stringify(resaved, null, 2));
+    expect(resaved.image.costLedger).toEqual(saved.image.costLedger);
+    expect(resaved.steps).toHaveLength(2);
+    expect(resaved.steps[1].stepType).toBe('overwrite');
+    expect(resaved.steps[1].metadata.costLedger).toBeUndefined();
 });
