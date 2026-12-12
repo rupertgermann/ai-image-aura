@@ -1,28 +1,59 @@
 import React from 'react';
 import { Download, Trash2, Edit2, Clock, Star } from 'lucide-react';
-import type { ArchiveImage } from '../db/types';
+import { archiveStore } from '../archive/ArchiveStore';
+import type { ArchiveImageSummary } from '../db/types';
 import { downloadArchiveImage } from '../download/download';
 import { getApiCostSummaryLabel } from './CostSummaryPanel';
 
 interface ImageCardProps {
-    image: ArchiveImage;
+    image: ArchiveImageSummary;
+    onLoadError: (error: Error) => void;
     onDelete: (id: string) => void;
-    onEdit: (image: ArchiveImage) => void;
-    onToggleFavorite: (image: ArchiveImage) => void;
+    onEdit: (image: ArchiveImageSummary) => void;
+    onToggleFavorite: (image: ArchiveImageSummary) => void;
     onClick: () => void;
     selected?: boolean;
     onSelect?: (selected: boolean) => void;
 }
 
 const ImageCard: React.FC<ImageCardProps> = ({
-    image, onDelete, onEdit, onToggleFavorite, onClick, selected = false, onSelect
+    image, onLoadError, onDelete, onEdit, onToggleFavorite, onClick, selected = false, onSelect
 }) => {
     const dateStr = new Date(image.timestamp).toLocaleDateString();
     const costLabel = getApiCostSummaryLabel(image.costLedger);
 
-    const handleDownload = (e: React.MouseEvent) => {
+    const card = React.useRef<HTMLButtonElement>(null);
+    const [preview, setPreview] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        let visible = false;
+        const observer = new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting;
+            if (!visible) {
+                setPreview(null);
+                return;
+            }
+            archiveStore.getPreview(image.id).then((url) => {
+                if (visible) setPreview(url);
+            }).catch((error) => {
+                if (visible) onLoadError(error);
+            });
+        });
+        observer.observe(card.current!);
+        return () => {
+            visible = false;
+            observer.disconnect();
+        };
+    }, [image.id, onLoadError]);
+
+    const handleDownload = async (e: React.MouseEvent) => {
         e.stopPropagation();
-        downloadArchiveImage(image);
+        try {
+            const url = preview ?? await archiveStore.getPreview(image.id);
+            if (!url) throw new Error('Archive image no longer exists');
+            downloadArchiveImage({ id: image.id, url });
+        } catch (error) {
+            onLoadError(error instanceof Error ? error : new Error('Failed to download image'));
+        }
     };
 
     return (
@@ -55,8 +86,8 @@ const ImageCard: React.FC<ImageCardProps> = ({
                 >
                     <Star size={16} />
                 </button>
-                <button className="card-open" onClick={onClick} aria-label={`Open image: ${image.prompt}`}>
-                    <img src={image.url} alt={image.prompt} className="card-image" loading="lazy" decoding="async" />
+                <button ref={card} className="card-open" onClick={onClick} aria-label={`Open image: ${image.prompt}`}>
+                    {preview && <img src={preview} alt={image.prompt} className="card-image" decoding="async" />}
                 </button>
                 <div className="card-overlay">
                     <div className="card-actions" onClick={(e) => e.stopPropagation()}>
