@@ -69,7 +69,7 @@ export async function buildArchiveZip(images: ArchiveImage[], deps: BuildArchive
         }));
         const layerStack = image.layerStack ? {
             ...image.layerStack,
-            layers: await Promise.all(image.layerStack.layers.map((layer) => addLayerToZip(zip, image.id, layer))),
+            layers: await Promise.all(image.layerStack.layers.map((layer) => addLayerToZip(zip, image, layer))),
         } : undefined;
 
         archiveManifestImages.push({
@@ -302,12 +302,33 @@ function getImageExtension(mimeType: string): string {
     return /^(image\/)(png|jpeg|webp|gif)$/.exec(mimeType)?.[2] ?? 'bin';
 }
 
-async function addLayerToZip(zip: JSZip, imageId: string, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
-    const fileName = `aura-${imageId}-layer-${layer.id}`;
+// Older archives may label a JPEG as PNG. Check the encoded bytes, even for data URLs.
+function rasterMimeType(bytes: Uint8Array) {
+    const header = String.fromCharCode(...bytes.subarray(0, 16));
+    if (header.startsWith('\x89PNG\r\n\x1a\n') && header.endsWith('IHDR')) return 'image/png';
+    if (header.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+    if (header.startsWith('RIFF') && header.startsWith('WEBP', 8)) return 'image/webp';
+    if (header.startsWith('GIF87a') || header.startsWith('GIF89a')) return 'image/gif';
+    if (header.startsWith('ftypavif', 4) || header.startsWith('ftypavis', 4)) return 'image/avif';
+    if (header.startsWith('BM') && bytes.length >= 26) return 'image/bmp';
+    if (header.startsWith('\0\0\x01\0')) return 'image/x-icon';
+}
+
+async function addLayerToZip(zip: JSZip, image: ArchiveImage, layer: ArchiveLayer): Promise<ArchiveManifestLayer> {
+    const fileName = `aura-${image.id}-layer-${layer.id}`;
     if (isRasterLayer(layer)) {
         const { assetUrl, ...metadata } = layer;
         const assetFileName = `${fileName}.png`;
-        zip.file(assetFileName, await imageUrlToBytes(assetUrl));
+        try {
+            if (!assetUrl?.trim()) throw new Error('Missing layer data');
+            const bytes = await imageUrlToBytes(assetUrl);
+            if (!rasterMimeType(bytes)) throw new Error('Invalid raster image data');
+            zip.file(assetFileName, bytes);
+        } catch (cause) {
+            const title = image.prompt.trim().slice(0, 60);
+            const label = title ? `“${title}” (${image.id})` : image.id;
+            throw new Error(`Cannot export ${label}. Layer “${layer.name || layer.id}” is missing or unreadable.`, { cause });
+        }
         return { ...metadata, assetFileName };
     }
     if (layer.kind === 'svg') {
@@ -404,6 +425,7 @@ function bytesToDataUrl(bytes: Uint8Array, mimeType: string) {
 async function imageUrlToBytes(url: string) {
     if (!url.startsWith('data:')) {
         const response = await fetch(url);
+        if (!response.ok) throw new Error(`Image request failed (HTTP ${response.status})`);
         return new Uint8Array(await response.arrayBuffer());
     }
 
