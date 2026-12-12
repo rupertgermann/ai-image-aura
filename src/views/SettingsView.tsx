@@ -19,8 +19,8 @@ interface SettingsViewProps {
     localReasoning: LocalReasoningConfig | null;
     completionNotificationsEnabled: boolean;
     completionNotificationReadiness: CompletionNotificationReadiness;
-    onApiKeyChange: (key: string) => void;
-    onGoogleApiKeyChange: (key: string) => void;
+    onApiKeyChange: (key: string) => boolean;
+    onGoogleApiKeyChange: (key: string) => boolean;
     onLocalServerUrlChange: (url: string) => void;
     onLocalReasoningChange: (config: LocalReasoningConfig | null) => void;
     onCompletionNotificationsChange: (enabled: boolean) => void;
@@ -52,7 +52,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             <ProviderKeySection
                 title="OpenAI API Key"
                 description="Use OpenAI image and reasoning models."
-                configured={!!apiKey && apiKey.length > 5}
                 placeholder="sk-..."
                 initialKey={apiKey ?? ''}
                 onSaveKey={onApiKeyChange}
@@ -61,7 +60,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             <ProviderKeySection
                 title="Google (Gemini) API Key"
                 description="Use Google image and reasoning models."
-                configured={!!googleApiKey && googleApiKey.length > 5}
                 placeholder="AIza..."
                 initialKey={googleApiKey ?? ''}
                 onSaveKey={onGoogleApiKeyChange}
@@ -409,26 +407,23 @@ function LocalImageModelCapabilities({ url, models }: { url: string; models: rea
 interface ProviderKeySectionProps {
     title: string;
     description: string;
-    configured: boolean;
     placeholder: string;
     initialKey: string;
-    onSaveKey: (key: string) => void;
+    onSaveKey: (key: string) => boolean;
 }
 
 const ProviderKeySection: React.FC<ProviderKeySectionProps> = ({
     title,
     description,
-    configured,
     placeholder,
     initialKey,
     onSaveKey,
 }) => {
+    const configured = !!initialKey;
     const [tempKey, setTempKey] = useState(() => initialKey);
-    const [status, setStatus] = useState<'idle' | 'saved'>('idle');
+    const [status, setStatus] = useState<'idle' | 'saved' | 'failed'>('idle');
     const handleSave = () => {
-        onSaveKey(tempKey.trim());
-        setStatus('saved');
-
+        setStatus(onSaveKey(tempKey.trim()) ? 'saved' : 'failed');
     };
 
     return (
@@ -469,11 +464,16 @@ const ProviderKeySection: React.FC<ProviderKeySectionProps> = ({
                 </button>
             </div>
 
-            <Presence>{!configured ? (
-                <SettingsMessage key="unconfigured" severity="warning">Add a key when you want to use this provider.</SettingsMessage>
+            {status === 'failed' ? (
+                <SettingsMessage severity="error">
+                    Could not {tempKey.trim() ? 'save' : 'remove'} your key. {configured && 'The saved key is unchanged. '}
+                    Check browser storage and try again.
+                </SettingsMessage>
+            ) : !configured ? (
+                <SettingsMessage severity="warning">Add a key when you want to use this provider.</SettingsMessage>
             ) : (
-                <SettingsMessage key="configured" severity="ok">Key saved on this device.</SettingsMessage>
-            )}</Presence>
+                <SettingsMessage severity="ok">Key saved on this device.</SettingsMessage>
+            )}
         </section>
     );
 };

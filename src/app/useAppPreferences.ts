@@ -1,16 +1,38 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import type { Provider } from '../utils/openaiModels';
-import { LOCAL_SERVER_URL_STORAGE_KEY, PROVIDER_API_KEY_STORAGE_KEYS, createProviderCredentialResolver, normalizeLocalServerUrl, normalizeProviderApiKey } from './providerKeys';
+import {
+    type ApiKeyProvider, LOCAL_SERVER_URL_STORAGE_KEY, createProviderCredentialResolver,
+    migrateLegacyOpenAIKey, normalizeLocalServerUrl, readProviderApiKey, writeProviderApiKey,
+} from './providerKeys';
 import type { AppView } from './types';
+
+function useProviderApiKey(provider: ApiKeyProvider) {
+    const [apiKey, setApiKey] = useState(() => {
+        try {
+            return readProviderApiKey(provider);
+        } catch {
+            return null;
+        }
+    });
+    const saveKey = useCallback((key: string) => {
+        try {
+            writeProviderApiKey(provider, key);
+        } catch {
+            return false;
+        }
+        setApiKey(key || null);
+        return true;
+    }, [provider]);
+
+    return [apiKey, saveKey] as const;
+}
 
 export function useAppPreferences() {
     const [currentView, setCurrentView] = useLocalStorage<AppView>('aura_current_view', 'generate');
-    const [storedApiKey, setApiKey] = useLocalStorage<unknown>(PROVIDER_API_KEY_STORAGE_KEYS.openai, '');
-    const [storedGoogleApiKey, setGoogleApiKey] = useLocalStorage<unknown>(PROVIDER_API_KEY_STORAGE_KEYS.google, '');
-    const apiKey = normalizeProviderApiKey(storedApiKey);
-    const googleApiKey = normalizeProviderApiKey(storedGoogleApiKey);
+    const [apiKey, updateApiKey] = useProviderApiKey('openai');
+    const [googleApiKey, updateGoogleApiKey] = useProviderApiKey('google');
     const [localServerUrl, setLocalServerUrl] = useLocalStorage<string>(LOCAL_SERVER_URL_STORAGE_KEY, '');
     const [storedLocalReasoning, updateLocalReasoning] = useLocalStorage<LocalReasoningConfig | null>('aura_local_reasoning', null);
     const localReasoning = useMemo(() => parseLocalReasoningConfig(storedLocalReasoning), [storedLocalReasoning]);
@@ -22,29 +44,16 @@ export function useAppPreferences() {
     }), [apiKey, googleApiKey, localServerUrl]);
 
     useEffect(() => {
-        if (!apiKey && localStorage.getItem(PROVIDER_API_KEY_STORAGE_KEYS.openai) === null) {
-            const legacyKey = localStorage.getItem('openai_api_key');
-            if (legacyKey) {
-                setApiKey(legacyKey);
-                if (localStorage.getItem(PROVIDER_API_KEY_STORAGE_KEYS.openai) === JSON.stringify(legacyKey)) {
-                    localStorage.removeItem('openai_api_key');
-                }
-            }
+        try {
+            migrateLegacyOpenAIKey();
+        } catch {
+            // The legacy key is still readable. Settings can retry the operation.
         }
-    }, [apiKey, setApiKey]);
+    }, []);
 
     const changeView = useCallback((view: AppView) => {
         setCurrentView(view);
     }, [setCurrentView]);
-
-    const updateApiKey = useCallback((key: string) => {
-        localStorage.removeItem('openai_api_key');
-        setApiKey(key);
-    }, [setApiKey]);
-
-    const updateGoogleApiKey = useCallback((key: string) => {
-        setGoogleApiKey(key);
-    }, [setGoogleApiKey]);
 
     const updateLocalServerUrl = useCallback((url: string) => {
         const normalized = normalizeLocalServerUrl(url);
