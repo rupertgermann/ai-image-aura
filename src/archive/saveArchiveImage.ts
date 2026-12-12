@@ -96,6 +96,9 @@ export async function saveArchiveImage(
     }
 
     const previous = await archive.get(image.id);
+    if (request.kind === 'edit' && !request.context.isCopy && previous) {
+        image.favorite = previous.favorite;
+    }
     const savedImage = await archive.save(image);
     try {
         await lineage.save(step);
