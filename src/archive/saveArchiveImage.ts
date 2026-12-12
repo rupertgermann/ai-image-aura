@@ -96,7 +96,8 @@ export async function saveArchiveImage(
     }
 
     const previous = await archive.get(image.id);
-    if (request.kind === 'edit' && !request.context.isCopy && previous) {
+    if (request.kind === 'edit' && !request.context.isCopy) {
+        if (!previous) throw new Error('This image is no longer in the archive. Use Save as copy to keep your changes.');
         image.favorite = previous.favorite;
     }
     const savedImage = await archive.save(image);

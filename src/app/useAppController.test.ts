@@ -34,7 +34,13 @@ it.each(['replay', 'similar'])('Editor A save preserves independent Generate B a
     ports.images.set('A', { ...base, id: 'A' }); ports.images.set('B', { ...base, id: 'B' });
     for (const id of ['A','B']) ports.steps.set(`step${id}`, { id: `step${id}`, archiveImageId: id, parentStepId: null, stepType: 'generation', timestamp: base.timestamp, metadata: {} });
     let controller: ReturnType<typeof useAppController> | undefined;
-    renderToStaticMarkup(createElement(() => { controller = useAppController(); return null; }));
+    renderToStaticMarkup(createElement(function AppFixture() {
+      const current = useAppController();
+      // Static rendering never mounts GenerateView to report that restoration finished.
+      if (!controller) current.generateViewProps.onStatusChange({ busy: false, unsaved: false });
+      controller = current;
+      return null;
+    }));
     if (!controller) throw new Error('Controller not rendered');
     expect(controller.editorViewProps.image?.id).toBe('A');
     if (operation === 'replay') await controller.replayGenerateFromLineageStep('stepB');
