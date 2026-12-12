@@ -8,17 +8,17 @@ const prompt = 'Portable layered artwork';
 const sourceId = 'zip-source';
 const fixture = await readFile(new URL('./fixtures/four-colors.png', import.meta.url));
 
-async function importIntoEmptyArchive(restored: Page, zipBytes: Uint8Array) {
-    return restored.evaluate(async (bytes) => {
+async function importArchive(restored: Page, zipBytes: Uint8Array, mode: 'fresh' | 'reimport' = 'fresh') {
+    return restored.evaluate(async ({ bytes, mode }) => {
         const transferPath = '/src/archive/ArchiveTransfer.ts';
         const archivePath = '/src/archive/ArchiveStore.ts';
         const lineagePath = '/src/lineage/LineageStore.ts';
         const { importArchiveZip }: typeof import('../src/archive/ArchiveTransfer') = await import(transferPath);
         const { archiveStore }: typeof import('../src/archive/ArchiveStore') = await import(archivePath);
         const { lineageStore }: typeof import('../src/lineage/LineageStore') = await import(lineagePath);
-        if ((await archiveStore.list()).length) throw new Error('Restore must start with an empty archive');
+        if (mode === 'fresh' && (await archiveStore.list()).length) throw new Error('Restore must start with an empty archive');
         return importArchiveZip(new Uint8Array(bytes), { archiveStore, lineageStore });
-    }, Array.from(zipBytes));
+    }, { bytes: Array.from(zipBytes), mode });
 }
 
 test('Archive downloads only the selection and restores an editable copy with its assets and lineage', async ({ page, context, browser, baseURL }, testInfo) => {
@@ -115,7 +115,7 @@ test('Archive downloads only the selection and restores an editable copy with it
     try {
         const restored = await restoredContext.newPage();
         await restored.goto('/');
-        const summary = await importIntoEmptyArchive(restored, zipBytes);
+        const summary = await importArchive(restored, zipBytes);
         expect(summary).toEqual({
             importedImageIds: [saved.copy.id], importedStepIds: lineage.steps.map((step) => step.id),
             brokenParentReferences: [], missingAssetFiles: [],
@@ -217,7 +217,7 @@ test('ZIP keeps encoded references and raster layers intact through Generate rep
         const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
         try {
             await openApp(restored);
-            const summary = await importIntoEmptyArchive(restored, input);
+            const summary = await importArchive(restored, input);
             expect(summary.missingAssetFiles).toEqual([]);
             await restored.reload();
             const archive = restored.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true });
@@ -336,12 +336,24 @@ test('ordered generation references survive an Editor overwrite and ZIP transfer
     const restored = await browser.newPage({ baseURL, serviceWorkers: 'block' });
     try {
         await openMockGenerate(restored, baseURL);
-        const summary = await importIntoEmptyArchive(restored, await readFile(path));
+        const bytes = await readFile(path);
+        const summary = await importArchive(restored, bytes);
         expect(summary.missingAssetFiles).toEqual([]);
+
+        // Reimport the same archive with one of its original generation inputs missing.
+        const zip = await JSZip.loadAsync(bytes);
+        const [firstInput] = zip.file(/-local-reference-1\.png$/);
+        expect(await firstInput.async('nodebuffer')).toEqual(red);
+        zip.remove(firstInput.name);
+        const partial = await zip.generateAsync({ type: 'uint8array' });
+        await writeFile(testInfo.outputPath('partial.zip'), partial);
+        const reimport = await importArchive(restored, partial, 'reimport');
+        expect(reimport.missingAssetFiles).toEqual([firstInput.name]);
         await restored.reload();
         await restored.getByRole('navigation').getByRole('button', { name: 'Archive', exact: true }).click();
         await restored.getByRole('button', { name: `Open image: ${prompt}` }).click();
         await restored.getByRole('button', { name: 'Load in Generate' }).click();
+        await expect(restored.getByRole('heading', { name: 'Generate', exact: true })).toBeVisible();
         const replay = await generateAndReadInputs(restored);
         await writeFile(testInfo.outputPath('requests.json'), JSON.stringify({ original, replay }, null, 2));
         expect(replay).toEqual(original);
@@ -367,7 +379,7 @@ for (const [source, metadata] of Object.entries({
             { id: 'original', archiveImageId: 'old', stepType: 'reference-generation', timestamp: '2026-01-01', metadata },
             { id: 'changed', archiveImageId: 'old', stepType: 'overwrite', timestamp: '2026-01-02', parentStepId: 'original', metadata: {} },
         ] }));
-        await importIntoEmptyArchive(page, await zip.generateAsync({ type: 'uint8array' }));
+        await importArchive(page, await zip.generateAsync({ type: 'uint8array' }));
         await page.reload();
         await page.getByLabel('Prompt', { exact: true }).fill('Keep this draft');
         await page.getByLabel('Add reference images').setInputFiles([png('a.png', fixture), png('b.png', fixture)]);

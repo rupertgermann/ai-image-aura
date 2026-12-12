@@ -200,7 +200,7 @@ export function useAppController() {
         changeView('editor');
     }, [addToast, changeView, editorBusy, setEditorLineageSource, setSavedEditorImageId]);
 
-    const handleSaveEditedImage = useCallback(async (updatedUrl: string, context: EditorSaveContext) => {
+    const handleSaveEditedImage = useCallback(async (updatedUrl: string, context: EditorSaveContext, draftRevision = 'legacy') => {
         if (!editingImage) {
             return;
         }
@@ -221,8 +221,17 @@ export function useAppController() {
             await refresh();
             addToast('Image saved as a copy', 'success');
         } else {
-            await clearEditorDraft(editingImage.id);
             addToast('Changes saved', 'success');
+            const imageId = savedImage.id;
+            const cleanup = () => {
+                void clearEditorDraft(imageId, draftRevision).catch(() => {
+                    addToast('Your image is saved, but its Editor draft could not be removed.', 'error', {
+                        label: 'Retry cleanup',
+                        onClick: cleanup,
+                    });
+                });
+            };
+            cleanup();
         }
 
         changeView('archive');
