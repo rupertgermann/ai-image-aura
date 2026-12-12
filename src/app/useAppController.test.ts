@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ArchiveStore } from '../archive/ArchiveStore';
+import { testArchiveWriter } from '../archive/testArchiveWriter';
 import type { ArchiveImage } from '../db/types';
 import type { LineageStep } from '../lineage/types';
 
@@ -9,11 +11,21 @@ vi.mock('../services/StorageService', () => ({ storage: {
   save: async (k:string,v:string) => { ports.blobs.set(k,v); }, load: async (k:string) => ports.blobs.get(k) ?? null,
   remove: async (k:string) => { ports.blobs.delete(k); }, listKeys: async () => [...ports.blobs.keys()],
 } }));
-vi.mock('../archive/ArchiveStore', () => ({ archiveStore: {
-  get: async (id:string) => ports.images.get(id) ?? null,
-  save: async (image:ArchiveImage) => { ports.images.set(image.id,image); return image; },
-  remove: async (id:string) => { ports.images.delete(id); },
-} }));
+vi.mock('../archive/ArchiveStore', () => {
+  const archiveStore: Pick<ArchiveStore, 'get' | 'withImageWrite'> = {
+    get: async id => ports.images.get(id) ?? null,
+    withImageWrite: (id, write) => testArchiveWriter({
+      get: () => archiveStore.get(id),
+      save: async input => {
+        const image = { ...input, id, timestamp: input.timestamp ?? '2026-10-24T00:00:00Z' };
+        ports.images.set(id, image);
+        return image;
+      },
+      remove: async () => { ports.images.delete(id); },
+    }).withImageWrite(id, write),
+  };
+  return { archiveStore };
+});
 vi.mock('../lineage/LineageStore', () => ({ lineageStore: {
   getById: async (id:string) => ports.steps.get(id) ?? null,
   getByArchiveImageId: async (id:string) => [...ports.steps.values()].filter(s => s.archiveImageId === id),
