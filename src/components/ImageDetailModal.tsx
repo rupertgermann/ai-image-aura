@@ -9,6 +9,7 @@ import { lineageStore } from '../lineage/LineageStore';
 import { buildLineageCostLedger } from '../lineage/lineageCostLedger';
 import { loadLineageTimeline, type LineageTimelineData } from '../lineage/loadLineageTimeline';
 import { isEditorReplayable, isGenerateReplayable } from '../lineage/replayLineageStep';
+import { useArchiveImage } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, assertNever, isNewLocalImageModelSlug, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
 import ActualParametersPanel from './ActualParametersPanel';
@@ -21,7 +22,6 @@ import {
 
 interface ImageDetailModalProps {
     image: ArchiveImage;
-    images: ArchiveImage[];
     hasNext: boolean;
     hasPrevious: boolean;
     onClose: () => void;
@@ -37,7 +37,7 @@ interface ImageDetailModalProps {
 }
 
 const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
-    image, images, hasNext, hasPrevious, onClose, onEdit, onDelete, onCreateSimilar, onToggleFavorite, onReplayGenerate, onReplayEditor, onForkFromStep, onNext, onPrevious
+    image, hasNext, hasPrevious, onClose, onEdit, onDelete, onCreateSimilar, onToggleFavorite, onReplayGenerate, onReplayEditor, onForkFromStep, onNext, onPrevious
 }) => {
     const [copied, setCopied] = useState(false);
     const [copyError, setCopyError] = useState<string | null>(null);
@@ -105,7 +105,10 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     }, [image.id, timelineRetry]);
 
     const selectedEntry = timeline?.entries.find((entry) => entry.id === selectedStepId) ?? null;
-    const selectedImage = selectedEntry ? images.find((entryImage) => entryImage.id === selectedEntry.archiveImageId) ?? null : null;
+    const ancestorId = selectedEntry && selectedEntry.archiveImageId !== image.id ? selectedEntry.archiveImageId : null;
+    const ancestor = useArchiveImage(ancestorId);
+    const selectedImage = ancestorId ? ancestor : image;
+    const loadingAncestor = ancestor === undefined;
     const displayedImage: ArchiveImage = selectedImage ?? (selectedEntry?.replayImageDataUrl ? {
         ...image,
         id: selectedEntry.archiveImageId,
@@ -114,7 +117,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
         layerStack: undefined,
     } : image);
     const displayedImageLabel = selectedEntry?.label ?? 'Current Image';
-    const comparisonError = selectedEntry && !selectedImage && !selectedEntry.replayImageDataUrl
+    const comparisonError = selectedEntry && !loadingAncestor && !selectedImage && !selectedEntry.replayImageDataUrl
         ? 'Selected step image is no longer available locally.'
         : null;
 
@@ -132,7 +135,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
                 <div className="modal-main">
                     <div className="modal-image-viewport">
                         <span className="comparison-label single-image-label">{displayedImageLabel}</span>
-                        <Presence><img key={displayedImage.id} src={displayedImage.url} alt={selectedEntry?.summary ?? image.prompt} className="modal-image" /></Presence>
+                        {loadingAncestor ? <p role="status">Loading image…</p> : <Presence><img key={displayedImage.id} src={displayedImage.url} alt={selectedEntry?.summary ?? image.prompt} className="modal-image" /></Presence>}
 
                         {comparisonError && <div className="comparison-error">{comparisonError}</div>}
 
@@ -154,10 +157,10 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
                             >
                                 <Star size={18} /> {image.favorite ? 'Favorited' : 'Favorite'}
                             </button>
-                            <button className="btn-primary" onClick={() => downloadArchiveImage(displayedImage)}>
+                            <button className="btn-primary" disabled={loadingAncestor} onClick={() => downloadArchiveImage(displayedImage)}>
                                 <Download size={18} /> Download
                             </button>
-                            <button className="btn-ghost" onClick={() => onEdit(displayedImage)}>
+                            <button className="btn-ghost" disabled={loadingAncestor} onClick={() => onEdit(displayedImage)}>
                                 <Edit2 size={18} /> Edit
                             </button>
                         </div>

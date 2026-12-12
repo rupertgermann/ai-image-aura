@@ -27,7 +27,7 @@ export interface LineageNavigator {
 export interface LineageNavigatorDeps {
     lineageStore: Pick<LineageStore, 'getById'>;
     sessionStore: Pick<GenerateSessionStore, 'transfer'>;
-    findImage: (archiveImageId: string) => ArchiveImage | null;
+    findImage: (archiveImageId: string) => Promise<ArchiveImage | null> | ArchiveImage | null;
 }
 
 export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavigator {
@@ -40,7 +40,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 return { status: 'unavailable', reason: 'This step cannot be replayed into Generate' };
             }
 
-            const image = findImage(step.archiveImageId);
+            const image = await findImage(step.archiveImageId);
             const savedReferences = step.stepType === 'autopilot-iteration' ? step.metadata.references : undefined;
             const referenceImages = step.metadata.referenceImages;
             const referenceCount = referenceImages && typeof referenceImages === 'object' && 'count' in referenceImages
@@ -71,7 +71,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
                 return { status: 'unavailable', reason: 'This step cannot be replayed into Editor' };
             }
 
-            const image = findImage(step.archiveImageId);
+            const image = await findImage(step.archiveImageId);
             if (!image) {
                 return { status: 'unavailable', reason: 'Selected step image is missing from the local archive' };
             }
@@ -93,7 +93,7 @@ export function createLineageNavigator(deps: LineageNavigatorDeps): LineageNavig
             if (isGenerateReplayable(step)) {
                 return { status: 'forked', destination: 'generate' };
             }
-            const image = findImage(step.archiveImageId);
+            const image = await findImage(step.archiveImageId);
             return image
                 ? { status: 'forked', destination: 'editor', image }
                 : { status: 'unavailable', reason: 'Selected step image is missing from the local archive' };

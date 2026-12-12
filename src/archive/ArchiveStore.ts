@@ -1,4 +1,4 @@
-import { isRasterLayer, type ArchiveImage, type ArchiveLayerStack } from '../db/types';
+import { isRasterLayer, type ArchiveImage, type ArchiveImageSummary, type ArchiveLayerStack } from '../db/types';
 import { storage, type StorageProvider } from '../services/StorageService';
 import { archiveMetadataPort } from '../db/AuraPersistence';
 import { createDurableLayerStackMetadata, decodeArchiveSvgSource, encodeArchiveSvgSource, getArchiveImageBlobKey } from './ArchiveAssets';
@@ -8,7 +8,13 @@ export type SaveArchiveImageInput = Omit<ArchiveImage, 'id' | 'timestamp'> & {
     timestamp?: string;
 };
 
+export function summarizeImage({ id, prompt, timestamp, quality, favorite, costLedger }: ArchiveImageSummary): ArchiveImageSummary {
+    return { id, prompt, timestamp, quality, favorite, costLedger };
+}
+
 export interface ArchiveStore {
+    listSummaries(): Promise<ArchiveImageSummary[]>;
+    getPreview(id: string): Promise<string | null>;
     list(): Promise<ArchiveImage[]>;
     get(id: string): Promise<ArchiveImage | null>;
     save(input: SaveArchiveImageInput): Promise<ArchiveImage>;
@@ -22,6 +28,7 @@ export type ArchiveMetadataRecord = Omit<ArchiveImage, 'url' | 'references'> & {
 };
 
 interface ArchiveMetadataPort {
+    listSummaries(): Promise<(ArchiveImageSummary & { inline: boolean })[]>;
     list(): Promise<ArchiveMetadataRecord[]>;
     get(id: string): Promise<ArchiveMetadataRecord | null>;
     save(record: ArchiveMetadataRecord): Promise<void>;
@@ -55,14 +62,25 @@ class LocalArchiveStore implements ArchiveStore {
         this.makeId = makeId;
     }
 
+    async listSummaries(): Promise<ArchiveImageSummary[]> {
+        const records = await this.metadata.listSummaries();
+        const ids = await this.imageBlobIds();
+        const recovered = await this.recoverOrphanedImageBlobs(records, ids);
+        return [...records.filter((record) => record.inline || ids.has(record.id)), ...recovered].map(summarizeImage);
+    }
+
+    async getPreview(id: string): Promise<string | null> {
+        const url = await this.blobs.load(getArchiveImageBlobKey(id));
+        if (url) return url;
+        const record = await this.metadata.get(id);
+        return record?.storedUrl.startsWith('data:') ? record.storedUrl : null;
+    }
+
     async list(): Promise<ArchiveImage[]> {
         const records = await this.metadata.list();
-        const images = await Promise.all(records.map((record) => this.hydrate(record)));
-        const recoveredImages = await this.recoverOrphanedImageBlobs(records);
-        return [
-            ...images.filter((image): image is ArchiveImage => image !== null),
-            ...recoveredImages,
-        ];
+        const recovered = await this.recoverOrphanedImageBlobs(records, await this.imageBlobIds());
+        const images = await Promise.all([...records, ...recovered].map((record) => this.hydrate(record)));
+        return images.filter((image): image is ArchiveImage => image !== null);
     }
 
     async get(id: string): Promise<ArchiveImage | null> {
@@ -219,23 +237,20 @@ class LocalArchiveStore implements ArchiveStore {
         await this.metadata.remove(id);
     }
 
-    private async recoverOrphanedImageBlobs(records: ArchiveMetadataRecord[]): Promise<ArchiveImage[]> {
-        const knownImageIds = new Set(records.map((record) => record.id));
-        const imageIds = (await this.blobs.listKeys())
+    private async imageBlobIds() {
+        return new Set((await this.blobs.listKeys())
             .map(getArchiveImageIdFromBlobKey)
-            .filter((id): id is string => id !== null && !knownImageIds.has(id))
-            .sort();
-
-        const recoveredImages = await Promise.all(imageIds.map((id) => this.recoverOrphanedImageBlob(id)));
-        return recoveredImages.filter((image): image is ArchiveImage => image !== null);
+            .filter((id): id is string => id !== null));
     }
 
-    private async recoverOrphanedImageBlob(id: string): Promise<ArchiveImage | null> {
-        const url = await this.blobs.load(getArchiveImageBlobKey(id));
-        if (!url) {
-            return null;
-        }
+    private async recoverOrphanedImageBlobs(records: ArchiveImageSummary[], ids: Set<string>) {
+        const known = new Set(records.map((record) => record.id));
+        const orphans = [...ids].filter((id) => !known.has(id)).sort();
+        const recovered = await Promise.all(orphans.map((id) => this.recoverOrphanedImageBlob(id)));
+        return recovered.filter((record): record is ArchiveMetadataRecord => record !== null);
+    }
 
+    private async recoverOrphanedImageBlob(id: string) {
         await this.metadata.insertIfAbsent({
             id,
             storedUrl: id,
@@ -249,7 +264,8 @@ class LocalArchiveStore implements ArchiveStore {
             referenceIds: [],
         });
 
-        return this.get(id);
+        // A concurrent save may have won the insert since we enumerated keys.
+        return this.metadata.get(id);
     }
 }
 
