@@ -27,6 +27,8 @@ const ImageCard: React.FC<ImageCardProps> = ({
     React.useEffect(() => {
         let visible = false;
         const observer = new IntersectionObserver(([entry]) => {
+            // Exiting cards can briefly move into the viewport while the grid collapses.
+            if (!entry.target.isConnected || entry.target.closest('[inert]')) return;
             visible = entry.isIntersecting;
             if (!visible) {
                 setPreview(null);

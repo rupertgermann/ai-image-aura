@@ -30,10 +30,11 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     await expect(page.getByText('300 of 300 images')).toBeVisible();
     const card = page.locator('.image-card').first();
     await expect(card.locator('.card-image')).toHaveJSProperty('naturalWidth', 1024);
+    const visiblePreviews = await page.locator('.card-open').evaluateAll((buttons) =>
+        buttons.flatMap((button, index) => button.getBoundingClientRect().top <= innerHeight ? [`img_perf-${index}`] : []));
     const previews = await measure('archive-previews');
     expect(previews.keys).toContain('img_perf-0');
-    expect(previews.keys.every((key) => key.startsWith('img_perf-'))).toBe(true);
-    expect(previews.keys).not.toContain('img_perf-299');
+    expect(previews.keys.filter((key) => !visiblePreviews.includes(key))).toEqual([]);
 
     await card.getByTitle('Add to favorites').click();
     await card.getByRole('button', { name: 'Select image: Performance layered image' }).click();
@@ -42,7 +43,8 @@ test('Generate leaves 300 archived images on disk until Archive needs them', asy
     await page.getByRole('searchbox').fill('unrelated');
     await expect(page.getByText('(1 hidden by filters)')).toBeVisible();
     await expect(page.locator('.image-card')).toHaveCount(0);
-    expect((await measure('filtering')).keys.every((key) => key.startsWith('img_perf-'))).toBe(true);
+    const filtering = await measure('filtering');
+    expect(filtering.keys.filter((key) => !visiblePreviews.includes(key))).toEqual([]);
 
     const selectedAssets = ['img_perf-0', 'ref_perf-0_0', 'layer_perf-0_base',
         'layer_perf-0_layer-1', 'layer_perf-0_layer-2', 'layer_perf-0_layer-3'];
