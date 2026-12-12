@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import type { Provider } from '../utils/openaiModels';
-import { LOCAL_SERVER_URL_STORAGE_KEY, PROVIDER_API_KEY_STORAGE_KEYS, createProviderCredentialResolver, normalizeLocalServerUrl } from './providerKeys';
+import { LOCAL_SERVER_URL_STORAGE_KEY, PROVIDER_API_KEY_STORAGE_KEYS, createProviderCredentialResolver, normalizeLocalServerUrl, normalizeProviderApiKey } from './providerKeys';
 import type { AppView } from './types';
 
 export function useAppPreferences() {
     const [currentView, setCurrentView] = useLocalStorage<AppView>('aura_current_view', 'generate');
-    const [apiKey, setApiKey] = useLocalStorage<string>(PROVIDER_API_KEY_STORAGE_KEYS.openai, '');
-    const [googleApiKey, setGoogleApiKey] = useLocalStorage<string>(PROVIDER_API_KEY_STORAGE_KEYS.google, '');
+    const [storedApiKey, setApiKey] = useLocalStorage<unknown>(PROVIDER_API_KEY_STORAGE_KEYS.openai, '');
+    const [storedGoogleApiKey, setGoogleApiKey] = useLocalStorage<unknown>(PROVIDER_API_KEY_STORAGE_KEYS.google, '');
+    const apiKey = normalizeProviderApiKey(storedApiKey);
+    const googleApiKey = normalizeProviderApiKey(storedGoogleApiKey);
     const [localServerUrl, setLocalServerUrl] = useLocalStorage<string>(LOCAL_SERVER_URL_STORAGE_KEY, '');
     const [storedLocalReasoning, updateLocalReasoning] = useLocalStorage<LocalReasoningConfig | null>('aura_local_reasoning', null);
     const localReasoning = useMemo(() => parseLocalReasoningConfig(storedLocalReasoning), [storedLocalReasoning]);
