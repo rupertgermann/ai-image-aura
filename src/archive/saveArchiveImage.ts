@@ -3,7 +3,7 @@ import { mergeApiCostLedgers } from '../costs/apiCost';
 import { buildEditorLineageMetadata, type EditorLineageTransformMaskAsset } from '../lineage/editorLineageMetadata';
 import { buildGenerateLineageMetadata } from '../lineage/generateLineageMetadata';
 import { lineageStore, type LineageStore, type SaveLineageStepInput } from '../lineage/LineageStore';
-import { archiveStore, type ArchiveStore } from './ArchiveStore';
+import { archiveStore, type ArchiveImageWrite, type ArchiveStore } from './ArchiveStore';
 import type { GenerateRunDraft, GenerateLineageSource } from '../generate-session/GenerateSession';
 import type { EditorAdjustments } from '../editor/layers';
 import type { LocalImageRun } from '../local-images/LocalImageRun';
@@ -43,7 +43,7 @@ export type SaveArchiveImageRequest = GenerationSaveRequest | {
 };
 
 interface SaveArchiveImageDeps {
-    archive?: Pick<ArchiveStore, 'get' | 'save' | 'remove'>;
+    archive?: Pick<ArchiveStore, 'get' | 'save' | 'remove'> & Partial<Pick<ArchiveStore, 'withImageWrite'>>;
     lineage?: Pick<LineageStore, 'getByArchiveImageId' | 'save'>;
     clock?: () => string;
     makeId?: () => string;
@@ -95,26 +95,34 @@ export async function saveArchiveImage(
         };
     }
 
-    const previous = await archive.get(image.id);
-    if (request.kind === 'edit' && !request.context.isCopy) {
-        if (!previous) throw new Error('This image is no longer in the archive. Use Save as copy to keep your changes.');
-        image.favorite = previous.favorite;
-    }
-    const savedImage = await archive.save(image);
-    try {
-        await lineage.save(step);
-    } catch (error) {
-        try {
-            if (previous) {
-                await archive.save(previous);
-            } else {
-                await archive.remove(savedImage.id);
-            }
-        } catch (rollbackError) {
-            throw new AggregateError([error, rollbackError],
-                `Lineage save failed: ${error instanceof Error ? error.message : String(error)}. Archive restoration also failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}.`);
+    const persist = async (writer: ArchiveImageWrite) => {
+        const previous = await writer.get();
+        if (request.kind === 'edit' && !request.context.isCopy) {
+            if (!previous) throw new Error('This image is no longer in the archive. Use Save as copy to keep your changes.');
+            image.favorite = previous.favorite;
         }
-        throw error;
-    }
-    return savedImage;
+        const savedImage = await writer.save(image);
+        try {
+            await lineage.save(step);
+        } catch (error) {
+            try {
+                if (previous) {
+                    await writer.save(previous);
+                } else {
+                    await writer.remove();
+                }
+            } catch (rollbackError) {
+                throw new AggregateError([error, rollbackError],
+                    `Lineage save failed: ${error instanceof Error ? error.message : String(error)}. Archive restoration also failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}.`);
+            }
+            throw error;
+        }
+        return savedImage;
+    };
+    if (archive.withImageWrite) return archive.withImageWrite(image.id, persist);
+    return persist({
+        get: () => archive.get(image.id),
+        save: input => archive.save(input),
+        remove: () => archive.remove(image.id),
+    });
 }
