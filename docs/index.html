@@ -11,7 +11,7 @@
 <meta property="og:image" content="https://rupertgermann.github.io/ai-image-aura/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="AURA AI image detail view with a giant hamster on a cat sofa and an indignant cat">
+<meta property="og:image:alt" content="AURA AI Editor with a moss-covered robot, editable lettering, an ellipse and an SVG layer">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2322231f'/%3E%3Cpath transform='translate(4 4)' fill='none' stroke='%23ff6c2f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594zM20 2v4M22 4h-4'/%3E%3C/svg%3E">
@@ -90,9 +90,10 @@ section { padding: clamp(72px, 10vw, 136px) 0 0; }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.shots { display: grid; aspect-ratio: 1660 / 972; background: #000; }
-.shots img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; opacity: 0; transition: opacity .5s; }
+.shots { display: grid; cursor: zoom-in; aspect-ratio: 1660 / 1092; background: #000; }
+.shots img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .5s; }
 .shots img.on { opacity: 1; }
+.shots:focus-visible { outline-offset: -3px; }
 .frame video { display: block; width: 100%; height: auto; background: #000; }
 
 /* stats */
@@ -112,12 +113,12 @@ section { padding: clamp(72px, 10vw, 136px) 0 0; }
 .card p { padding: 0 4px 6px; }
 .art { height: 150px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; display: grid; place-items: center; padding: 16px; overflow: hidden; position: relative; }
 
-/* screenshot crops: --s scales the screenshot so the wanted region spans the box, --x/--y pick it */
+/* Archive crops use the centres of cards, clear of the selection and favorite buttons. */
 .crop { background-repeat: no-repeat; background-size: var(--s) auto; background-position: var(--x) var(--y); border-radius: 3px; }
-.c-robot { background-image: url(screens/Generate.jpg); --s: 164%; --x: 92.6%; --y: 31.6%; aspect-ratio: 3 / 2; }
-.c-cats { background-image: url(screens/Editor.jpg); --s: 158.5%; --x: 39.6%; --y: 65%; aspect-ratio: 1047 / 700; }
-.c-hamster { background-image: url(screens/Detail.jpg); --s: 142.8%; --x: 12.1%; --y: 32.7%; aspect-ratio: 1162 / 773; }
-.c-tile { background-image: url(screens/Archive.jpg); --s: 941%; --y: 62.25%; aspect-ratio: 1; }
+.c-robot { background-image: url(screens/Bonsai.jpg); --s: 100%; --x: 50%; --y: 50%; aspect-ratio: 3 / 2; }
+.c-cats, .c-tile { background-image: url(screens/Archive.jpg); }
+.c-cats { --s: 705%; --x: 56.75%; --y: 19.8%; aspect-ratio: 3 / 2; }
+.c-tile { --s: 890%; --y: 57.65%; aspect-ratio: 1; }
 
 .batch { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
 .batch .c-tile { opacity: 0; transform: scale(.92); transition: opacity .5s, transform .5s; transition-delay: calc(var(--i) * .22s + .2s); }
@@ -126,8 +127,8 @@ section { padding: clamp(72px, 10vw, 136px) 0 0; }
 
 .refs { display: flex; gap: 8px; align-items: center; }
 .refs > * { width: 64px; height: 64px; aspect-ratio: auto; background-size: cover; background-position: center; }
-.refs .c-hamster { background-size: 190% auto; background-position: 22% 38%; }
-.refs .c-robot { background-size: 250% auto; background-position: 96% 34%; }
+.refs .c-tile { background-size: 890% auto; background-position: 94.45% 18.5%; }
+.refs .c-robot { background-position: right center; }
 .drop { border: 1px dashed var(--line-strong); border-radius: 3px; display: grid; place-items: center; color: var(--muted); font-size: 22px; font-weight: 400; }
 .art .mono.cap { position: absolute; bottom: 10px; font-size: 10px; }
 
@@ -299,6 +300,9 @@ kbd { font: 400 11px var(--mono); color: var(--text); padding: 3px 7px; border: 
 .ghost { font: 400 12px var(--mono); padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 4px; }
 
 /* local-first */
+.local-setup { grid-template-columns: 1fr 1.15fr; align-items: start; }
+.local-setup a.preview { grid-column: 2; grid-row: 1 / 4; align-self: center; cursor: zoom-in; }
+.local-setup img { width: 100%; height: auto; border-radius: 8px; }
 .flow { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0; align-items: stretch; }
 .flow .panel h3 { font-size: 20px; letter-spacing: -.02em; }
 .flow ul { list-style: none; padding: 0; display: grid; gap: 12px; }
@@ -328,7 +332,8 @@ footer a.mono { text-transform: none; text-decoration: underline; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
   .pilot, .two, .start { grid-template-columns: 1fr; }
-  .flow { grid-template-columns: 1fr; }
+  .flow, .local-setup { grid-template-columns: 1fr; }
+  .local-setup a.preview { grid-column: auto; grid-row: auto; justify-self: center; }
   .wire { width: auto; height: 72px; }
   .wire::before { left: 50%; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px dashed var(--line-strong); }
   .wire::after { display: none; }
@@ -420,12 +425,12 @@ footer a.mono { text-transform: none; text-decoration: underline; }
             <button aria-pressed="false">04 Detail</button>
           </div>
         </div>
-        <div class="shots" id="shots">
-          <img class="on" src="screens/Generate.jpg" alt="Generate view: model, prompt and quality controls beside a generated image of a moss-covered robot tending a bonsai">
-          <img src="screens/Editor.jpg" alt="Editor view in dark mode: layered canvas with a Layers panel, adjustments, filters and AI transform">
-          <img src="screens/Archive.jpg" alt="Archive view: a searchable grid of saved images with favorites and selection">
-          <img src="screens/Detail.jpg" alt="Image detail: prompt, model parameters and lineage history beside the image">
-        </div>
+        <a class="shots" id="shots" href="screens/Generate.jpg" title="Open full-size screenshot">
+          <img class="on" src="screens/Generate.jpg" alt="Generate with Ideogram 4.6 dev, showing the steps, prompt mode, dimensions and seed for a red ceramic teapot">
+          <img src="screens/Editor.jpg" alt="Editor with the Moss text layer selected, an SVG star and an ellipse over a robot tending a bonsai">
+          <img src="screens/Archive.jpg" alt="Archive with favorites and two images selected for ZIP download">
+          <img src="screens/Detail.jpg" alt="Ideogram image details with the prompt, actual resolution, seed, steps, sampler and runtime">
+        </a>
       </div>
     </div>
   </section>
@@ -465,10 +470,10 @@ footer a.mono { text-transform: none; text-decoration: underline; }
         <article class="card reveal">
           <div class="art" aria-hidden="true">
             <div class="batch">
-              <div class="batch-slot"><div class="crop c-tile" style="--x:37.84%;--i:0"></div></div>
-              <div class="batch-slot"><div class="crop c-tile" style="--x:56.86%;--i:1"></div></div>
-              <div class="batch-slot"><div class="crop c-tile" style="--x:75.82%;--i:2"></div></div>
-              <div class="batch-slot"><div class="crop c-tile" style="--x:94.84%;--i:3"></div></div>
+              <div class="batch-slot"><div class="crop c-tile" style="--x:37.6%;--i:0"></div></div>
+              <div class="batch-slot"><div class="crop c-tile" style="--x:56.55%;--i:1"></div></div>
+              <div class="batch-slot"><div class="crop c-tile" style="--x:75.5%;--i:2"></div></div>
+              <div class="batch-slot"><div class="crop c-tile" style="--x:94.45%;--i:3"></div></div>
             </div>
             <span class="mono cap">Batch size 4</span>
           </div>
@@ -477,7 +482,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
         </article>
         <article class="card reveal">
           <div class="art" aria-hidden="true">
-            <div class="refs"><div class="crop c-hamster"></div><div class="crop c-robot"></div><div class="drop">+</div></div>
+            <div class="refs"><div class="crop c-tile"></div><div class="crop c-robot"></div><div class="drop">+</div></div>
             <span class="mono cap">Upload · Drop · Paste</span>
           </div>
           <h3>Reference images</h3>
@@ -897,8 +902,8 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <p>Find images by prompt, star the keepers and select in bulk. Previews load as you browse and original images load on demand.</p>
           <div aria-hidden="true" style="display:grid;gap:14px">
             <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>hamster</div>
-            <div class="result"><div class="crop c-tile" style="--x:75.82%;--y:17.25%"></div><p>A gigantic <mark>hamster</mark> lounging comfortably on a small cat's sofa</p><svg class="fav"><use href="#star"/></svg></div>
-            <div class="result"><div class="crop c-tile" style="--x:94.84%;--y:17.25%"></div><p>An enormous <mark>hamster</mark> lounging on a small, stylish cat sofa</p><svg><use href="#star"/></svg></div>
+            <div class="result"><div class="crop c-tile" style="--x:75.5%;--y:18.5%"></div><p>A gigantic <mark>hamster</mark> lounging comfortably on a small cat's sofa</p><svg class="fav"><use href="#star"/></svg></div>
+            <div class="result"><div class="crop c-tile" style="--x:94.45%;--y:18.5%"></div><p>An enormous <mark>hamster</mark> lounging on a small, stylish cat sofa</p><svg><use href="#star"/></svg></div>
           </div>
         </div>
         <div class="panel reveal">
@@ -984,7 +989,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
         <h3>Set up local image models</h3>
         <p>Start with Qwen Image 2.1 and FLUX.2 klein 4B, or choose individual models. Check the <a href="https://github.com/rupertgermann/ai-image-aura/blob/main/docs/local-image-server.md#choose-a-preset">hardware and access requirements</a> before downloading weights.</p>
       </div>
-      <div class="specs">
+      <div class="specs local-setup">
         <div class="reveal"><span class="mono">01 — Install</span><ul>
           <li>From the AURA checkout, run <code>scripts/local-image-server.sh setup</code> for the default pair. Qwen base and Turbo share one model ID.</li>
           <li>For all nine IDs, complete the <a href="https://github.com/rupertgermann/ai-image-aura#download-more-local-image-models">Hugging Face setup</a> and run <code>scripts/local-image-server.sh download all</code>. Allow about 140 GB for weights, plus space for builds and screening models.</li>
@@ -997,6 +1002,9 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <li>Stop the server and run <code>scripts/local-image-server.sh manage</code> to install, repair or remove individual models.</li>
           <li>Use Space to change the selection and Enter to review it. Confirming removals permanently deletes weights for the models you unchecked. Restart the server and test the connection again.</li>
         </ul></div>
+        <a class="preview reveal" href="screens/Settings.jpg" title="Open full-size screenshot">
+          <img src="screens/Settings.jpg" loading="lazy" width="800" height="797" alt="Local server settings listing nine models, Ideogram runtime and supported operations, and instructions to manage downloads">
+        </a>
       </div>
 
       <div class="sub reveal">
@@ -1084,11 +1092,17 @@ const tabs = [...document.querySelectorAll('#tabs button')]
 const shots = [...document.querySelectorAll('#shots img')]
 function show(n) {
   tabs.forEach((t, i) => t.setAttribute('aria-pressed', i === n))
-  shots.forEach((s, i) => s.classList.toggle('on', i === n))
+  shots.forEach((s, i) => {
+    s.classList.toggle('on', i === n)
+    s.setAttribute('aria-hidden', i !== n)
+  })
+  document.getElementById('shots').href = shots[n].src
 }
 let current = 0
+show(current)
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 const rotation = still ? 0 : setInterval(() => show(current = (current + 1) % tabs.length), 4500)
+document.getElementById('shots').addEventListener('focus', () => clearInterval(rotation))
 tabs.forEach((t, i) => t.addEventListener('click', () => { clearInterval(rotation); show(current = i) }))
 
 const filters = document.querySelector('.model-filters')
