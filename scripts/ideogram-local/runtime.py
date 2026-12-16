@@ -23,6 +23,14 @@ class RuntimeUnavailable(RuntimeError):
     pass
 
 
+def resolve_device(torch, requested: str) -> str:
+    if requested != "auto":
+        return requested
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def png_bytes(image) -> bytes:
     output = io.BytesIO()
     image.save(output, format="PNG")
@@ -204,12 +212,7 @@ class Runtime:
                 from ideogram4 import Ideogram4_6Pipeline
                 self.pipeline_type = Ideogram4_6Pipeline
             if self.name != NATIVE:
-                if self.requested_device == "auto":
-                    self.device = "cuda" if torch.cuda.is_available() else (
-                        "mps" if torch.backends.mps.is_available() else "cpu"
-                    )
-                else:
-                    self.device = self.requested_device
+                self.device = resolve_device(torch, self.requested_device)
                 if self.name == NF4 and (self.device != "cuda" or not torch.cuda.is_available()):
                     raise RuntimeUnavailable("Ideogram NF4 requires a supported CUDA or ROCm GPU and PyTorch build.")
                 if self.device == "cuda" and not torch.cuda.is_available():

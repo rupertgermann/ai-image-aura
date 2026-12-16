@@ -2,10 +2,12 @@
 
 import json
 import re
+import time
 import unicodedata
 from pathlib import Path
 
 from cache import IMAGE_GUARD, TEXT_GUARD
+from runtime import resolve_device
 
 
 class ScreeningUnavailable(RuntimeError):
@@ -41,8 +43,9 @@ Keep the rationale short.
 
 
 class Screening:
-    def __init__(self, cache: Path):
+    def __init__(self, cache: Path, *, device: str = "auto"):
         self.cache = cache
+        self.requested_device = device
         self.models = None
 
     def missing(self) -> str | None:
@@ -63,24 +66,27 @@ class Screening:
             from transformers import AutoModelForCausalLM, AutoProcessor, AutoTokenizer
             from transformers import LlavaOnevisionForConditionalGeneration
 
+            device = resolve_device(torch, self.requested_device)
+            print(f"Ideogram screening: loading text and image models on {device}", flush=True)
             text_path = TEXT_GUARD.path(self.cache)
             image_path = IMAGE_GUARD.path(self.cache)
             local = {"local_files_only": True, "trust_remote_code": False}
             tokenizer = AutoTokenizer.from_pretrained(text_path, **local)
-            text_model = AutoModelForCausalLM.from_pretrained(text_path, use_safetensors=True, **local).eval()
+            text_model = AutoModelForCausalLM.from_pretrained(text_path, use_safetensors=True, **local).to(device).eval()
             processor = AutoProcessor.from_pretrained(image_path, **local)
             image_model = LlavaOnevisionForConditionalGeneration.from_pretrained(
                 image_path, use_safetensors=True, **local,
-            ).eval()
+            ).to(device).eval()
             self.models = torch, tokenizer, text_model, processor, image_model
         except Exception as error:
             raise ScreeningUnavailable(
-                f"Offline screening could not load ({type(error).__name__}). Run Ideogram setup again."
+                f"Offline screening could not load ({type(error).__name__}). Check device memory and Ideogram setup."
             ) from error
 
     def text(self, value: str, label: str) -> None:
         self.load()
         torch, tokenizer, model, _, _ = self.models
+        started = time.perf_counter()
         if value.lstrip().startswith("{"):
             try:
                 value = json.dumps(json.loads(value), ensure_ascii=False)
@@ -93,12 +99,14 @@ class Screening:
             inputs = tokenizer.apply_chat_template(
                 [{"role": "user", "content": value}], add_generation_prompt=True,
                 tokenize=True, return_dict=True, return_tensors="pt",
-            )
+            ).to(model.device)
             with torch.inference_mode():
                 output = model.generate(**inputs, max_new_tokens=64, do_sample=False)
             response = tokenizer.decode(output[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         except Exception as error:
             raise ScreeningUnavailable(f"Offline text screening failed ({type(error).__name__}).") from error
+        finally:
+            print(f"Ideogram text screening ({label}) on {model.device}: {time.perf_counter() - started:.2f} s", flush=True)
 
         if re.fullmatch(r"Safety: Safe\s+Categories: None", response):
             return
@@ -109,10 +117,11 @@ class Screening:
     def image(self, value, label: str) -> None:
         self.load()
         torch, _, _, processor, model = self.models
+        started = time.perf_counter()
         messages = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": IMAGE_POLICY}]}]
         try:
             prompt = processor.apply_chat_template(messages, add_generation_prompt=True)
-            inputs = processor(text=prompt, images=value, return_tensors="pt").to(dtype=model.dtype)
+            inputs = processor(text=prompt, images=value, return_tensors="pt").to(device=model.device, dtype=model.dtype)
             with torch.inference_mode():
                 output = model.generate(**inputs, max_new_tokens=192, do_sample=False)
             response = processor.decode(output[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
@@ -125,6 +134,8 @@ class Screening:
                 raise ValueError("Unknown image verdict category")
         except Exception as error:
             raise ScreeningUnavailable(f"Offline image screening failed ({type(error).__name__}).") from error
+        finally:
+            print(f"Ideogram image screening ({label}) on {model.device}: {time.perf_counter() - started:.2f} s", flush=True)
 
         if category.startswith("O") or rating == "Unsafe":
             raise ScreeningRejected(f"{label} was rejected by offline image screening.")
