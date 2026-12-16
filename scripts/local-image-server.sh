@@ -218,10 +218,30 @@ check_variant() {
     [[ -z "$err" ]] || die "$err. Run '$0 setup $1' and see docs/local-image-server.md."
 }
 
-preset_args() {
-    local option file url bytes rev steps cfg extra=()
+single_frame_vae() {
+    case "$1" in krea-2-turbo|qwen-image-layered) ;; *) return 0 ;; esac
+    [[ "$BACKEND" == metal && "${SINGLE_FRAME_VAE:-1}" == 1 && "$(revision "$1")" == "$LEGACY_REF" ]] || return 0
+    local option file url bytes rev source path
     while IFS='|' read -r option file url bytes rev; do
-        printf '%s\n' "$option" "$(weight_path "$file" "$rev" "$bytes")"
+        [[ "$option" == --vae ]] || continue
+        source="$(weight_path "$file" "$rev" "$bytes")"
+        if path="$(python3 -B "$SCRIPT_DIR/single_frame_vae.py" "$source" "$MODELS/.cache/$rev")"; then
+            log "$1 uses ${path##*/}"
+            echo "$path"
+        else
+            log "Could not prepare single-frame VAE for $1. Using $file."
+        fi
+    done < <(preset_weights "$1")
+}
+
+preset_args() {
+    local option file url bytes rev steps cfg extra=() vae="${2:-}"
+    while IFS='|' read -r option file url bytes rev; do
+        if [[ "$option" == --vae && -n "$vae" ]]; then
+            printf '%s\n' "$option" "$vae"
+        else
+            printf '%s\n' "$option" "$(weight_path "$file" "$rev" "$bytes")"
+        fi
     done < <(preset_weights "$1")
     case "$1" in
         qwen) steps=20; cfg=6.0 ;;
@@ -244,8 +264,9 @@ preset_args() {
 }
 
 weight_revision() {
-    local option file url bytes rev separator=''
+    local option file url bytes rev separator='' vae="${2:-}"
     while IFS='|' read -r option file url bytes rev; do
+        if [[ "$option" == --vae && -n "$vae" ]]; then file="${vae##*/}"; fi
         printf '%s%s@%s' "$separator" "$file" "$rev"
         separator=,
     done < <(preset_weights "$1")
@@ -267,7 +288,7 @@ PY
             return ;;
     esac
     printf '{"runtime":"%s","runtimeRevision":"%s","weightRevision":"%s","ready":true}' \
-        "$runtime" "$(revision "$1")" "$(weight_revision "$1")"
+        "$runtime" "$(revision "$1")" "$(weight_revision "$@")"
 }
 
 build_sd_server() (
@@ -459,7 +480,7 @@ run_loopback() {
 }
 
 cmd_start() {
-    local preset args=() arg
+    local preset args=() arg vae
     preset="$(resolve_preset "${1:-turbo}")"
     check_variant "$preset"
     case "$preset" in
@@ -468,8 +489,9 @@ cmd_start() {
             run_loopback -- "$IDEOGRAM_PYTHON" -B "$IDEOGRAM_SERVER" --runtime "$preset" --port '{port}' \
                 --cache-dir "$IDEOGRAM_CACHE" --origins "$ORIGINS" ;;
     esac
-    while IFS= read -r arg; do args+=("$arg"); done < <(preset_args "$preset")
-    run_loopback --model "$(model_id "$preset")" --metadata "$(preset_metadata "$preset")" -- \
+    vae="$(single_frame_vae "$preset")"
+    while IFS= read -r arg; do args+=("$arg"); done < <(preset_args "$preset" "$vae")
+    run_loopback --model "$(model_id "$preset")" --metadata "$(preset_metadata "$preset" "$vae")" -- \
         "$(get_binary "$preset")" "${args[@]}" --listen-ip 127.0.0.1 --listen-port '{port}'
 }
 
@@ -479,7 +501,7 @@ quote_arg() { printf " '%s'" "${1//\'/\'\\\'\'}"; }
 cmd_serve() {
     [[ -x "$LLAMA_SWAP" ]] || die "llama-swap is missing. Run '$0 setup'."
     need python3
-    local variants=() ids=' ' variant id arg config start_port requested=("$@")
+    local variants=() ids=' ' variant id arg config start_port vae requested=("$@")
     if [[ $# -eq 0 ]]; then
         for variant in "$(select_qwen)" klein "${NEW_PRESETS[@]}"; do
             if preset_ready "$variant"; then variants+=("$variant"); fi
@@ -509,6 +531,7 @@ cmd_serve() {
         printf 'startPort: %s\n' "$start_port"
         echo 'models:'
         for variant in "${variants[@]}"; do
+            vae="$(single_frame_vae "$variant")"
             printf '  "%s":\n    cmd: >-\n     ' "$(model_id "$variant")"
             case "$variant" in
                 ideogram-4.6-dev)
@@ -518,14 +541,14 @@ cmd_serve() {
                             --cache-dir "$IDEOGRAM_CACHE" --origins "$ORIGINS"; do quote_arg "$arg"; done ;;
                 *)
                     quote_arg "$(get_binary "$variant")"
-                    while IFS= read -r arg; do quote_arg "$arg"; done < <(preset_args "$variant")
+                    while IFS= read -r arg; do quote_arg "$arg"; done < <(preset_args "$variant" "$vae")
                     printf ' --listen-ip 127.0.0.1 --listen-port ${PORT}' ;;
             esac
             printf '\n    proxy: "http://127.0.0.1:${PORT}"\n'
             if [[ "$(model_id "$variant")" == ideogram-4.6-dev ]]; then echo '    checkEndpoint: /health'
             else echo '    checkEndpoint: /v1/models'; fi
             echo '    metadata:'
-            printf '      aura_model: %s\n' "$(preset_metadata "$variant")"
+            printf '      aura_model: %s\n' "$(preset_metadata "$variant" "$vae")"
         done
     } > "$config"
     mv -f "$config" "$SD_HOME/llama-swap.$PORT.yaml"
@@ -565,7 +588,7 @@ case "${QWEN_VARIANT:-}" in ''|qwen|turbo) ;; *) die 'QWEN_VARIANT must be qwen 
 case "${1:-}" in
     setup|_download) cmd_setup "$@" ;;
     download) shift; cmd_download "$@" ;;
-    manage) need python3; exec python3 "$SCRIPT_DIR/local-image-models.py" "$SCRIPT" "$SD_HOME" ;;
+    manage) need python3; exec python3 -B "$SCRIPT_DIR/local-image-models.py" "$SCRIPT" "$SD_HOME" ;;
     _catalog) model_catalog ;;
     serve) shift; cmd_serve "$@" ;;
     start) cmd_start "${2:-}" ;;

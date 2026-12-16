@@ -186,6 +186,24 @@ After setup, keep the image and vision servers on loopback. A local Autopilot ru
 | Ideogram 4.6 dev | AURA generated and displayed a 512 × 512 PNG in 145.6 seconds with the native INT8 preset on Metal `1f84309`, including offline text and image screening. A [later eight-step comparison](https://github.com/rupertgermann/ai-image-aura/pull/262) produced identical PNGs with CPU and Metal screening in 157.48 and 77.05 seconds respectively. System load varied. BF16 on Apple Silicon and NF4 on CUDA or ROCm remain unverified. [#220](https://github.com/rupertgermann/ai-image-aura/issues/220) |
 | MiniMax-H3-Image | Real-weight checks are tracked in #227. [#227](https://github.com/rupertgermann/ai-image-aura/issues/227) |
 
+## Single-frame VAEs on Metal
+
+With the pinned Metal build, `serve` and `start` automatically prepare a local copy of each selected Krea 2 Turbo or Qwen Image Layered VAE. Existing installations only need a launcher restart. Each copy takes about 94 MB under `$SD_HOME/models/.cache/<revision>/`. This needs no downloads or additional Python packages.
+
+Krea generates still images and Qwen decodes each layer separately. With a single frame, the two preceding frames in the causal convolution are zero. Keeping only the current frame's kernel lets Metal use the faster 2D operation. These copies are for still images only. Rounding can change individual pixel values, including alpha.
+
+On the M2 Max, we compared a teapot, a fox and a potted plant using matching seeds. Krea's mean decode time at 512 × 512 and eight steps fell from 22.77 s to 1.31 s. For Qwen at 320 × 320 and six steps, decoding the reconstruction and two layers took 1.56 s on average, down from 26.75 s. Both Qwen runs used the same original Krea images. Across these samples the largest channel differences on a 0–255 scale were 1 for Krea RGB, 6 for Qwen RGB and 10 for Qwen alpha.
+
+Look for `single-frame-v1` in the startup log or in **Settings → Local server → Check model capabilities**. The launcher checks the original and derived files against known SHA-256 hashes, rebuilds damaged copies and falls back to the original if conversion fails. Other backends and custom server revisions keep their original weights. Removing the model through `manage` includes its derived copy in the confirmation list.
+
+AURA records the active VAE in the weight revision. To replay an older run that used the original weights, stop the launcher and run
+
+```sh
+SINGLE_FRAME_VAE=0 scripts/local-image-server.sh serve
+```
+
+Select **Test connection** again. Restart without the override to return to the optimized weights.
+
 ## Update or roll back
 
 The launcher uses `88411ef` for Qwen Image 2.1, FLUX.2, Z-Image, Krea, and Qwen-Image-Layered. Qwen Turbo uses that revision's flow schedule and its existing `max_shift` setting. FLUX 3, MOSS, MiniMax and native Ideogram use `1f84309`. Build the newer revision from source if you run macOS Sonoma. The published arm64 binary required macOS 26 on the Sonoma verification machine. [Legacy source](https://github.com/leejet/stable-diffusion.cpp/tree/88411ef1e0688ff2df1010aeeb5d92b2d8cea2be) · [Newer release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1218-1f84309)
