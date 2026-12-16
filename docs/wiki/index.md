@@ -1,11 +1,14 @@
 # Engineering history
 
+For the current app, see the [image and reasoning models](../../README.md#supported-models), [local setup and examples](../local-image-server.md#local-model-controls), [Editor guide](../../README.md#editor) and [workflow states](../state-machines.md). The entries below describe the versions tested on each date.
+
 ## Generation and providers
 
 - [Generation simplification](generation-simplification.md) — baseline, approved scope and local provider/control/controller integration through `d5be3c1`, recorded on 2026-11-09.
 - [Isolated generation verification](generation-verification.md) — baseline and final 44-scenario/11-checkpoint evidence, artifact pointers, repeatable commands and isolated mocked-provider limits recorded on 2026-11-09.
 - [OpenAI lineage batch size](generation-lineage-batch-size.md) — pre-existing per-image lineage serialization limitation, distinguished from request/session controls on 2026-11-09.
 - [Local image model milestone](local-image-models.md) — seven opt-in presets, saved requests, and isolated verification recorded on 2026-12-10.
+- [Local model updates](local-image-models.md#local-model-updates-through-2026-12-16) cover installation, capabilities, sampling steps, output dimensions and GPU screening.
 
 ## Editor
 

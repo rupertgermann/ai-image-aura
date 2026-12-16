@@ -103,3 +103,12 @@ env -u AURA_E2E_OPENAI_API_KEY_FILE \
 The local artifact links refer to temporary run directories. The committed browser cases preserve the requests and assertions. [Local model browser cases](https://github.com/rupertgermann/ai-image-aura/blob/bcc3ba92b221b2dc73725fc546027a123afad009/e2e/local-image-models.spec.ts) · [Earlier isolated generation verification](generation-verification.md) · [Editor painted-mask verification](editor-painted-masks.md)
 
 On 2026-12-12, `rupertgermann/ai-image-aura@f2dc6ea` added [native Single Shot cancellation](archive-replay-audit.md#save-and-run-outcomes-on-2026-12-12). The [browser checks](../../e2e/local-image-models.spec.ts) simulated stalled jobs and, at `rupertgermann/ai-image-aura@0d638bf`, [stalled discovery](archive-replay-audit.md#review-corrections-on-2026-12-12).
+
+## Local model updates through 2026-12-16
+
+The original seven additions brought the total to nine local image model IDs. The [current model comparison](../../README.md#supported-models) includes the three hosted models, local presets and compatible reasoning models.
+
+- [Model management #258](https://github.com/rupertgermann/ai-image-aura/pull/258) added `download all` and the interactive `manage` command for installing, repairing and removing weights. [Settings #260](https://github.com/rupertgermann/ai-image-aura/pull/260) grouped the selected model's capabilities in a code block.
+- [Native Ideogram and Qwen-Image-Layered #259](https://github.com/rupertgermann/ai-image-aura/pull/259) updated offline screening and reduced the square decomposition preset to 320 × 320 at six steps. See the [recorded real-weight checks](../local-image-server.md#real-weight-verification) for the later teapot decomposition and native Ideogram results.
+- [Sampling steps #261](https://github.com/rupertgermann/ai-image-aura/pull/261) added checkpoint recommendations and overrides to Generate and Editor, including a separate decomposition control. Archive displays the actual output dimensions even when Generate requested Auto.
+- [Ideogram screening #262](https://github.com/rupertgermann/ai-image-aura/pull/262) added GPU selection for the shared screeners. The comparison used the same seed, prompt and eight steps on an M2 Max. Metal and CPU screening produced byte-identical images. CUDA and ROCm were outside that comparison.

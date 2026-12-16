@@ -17,7 +17,8 @@ Bare `setup` prepares Qwen Image 2.1 base, Qwen Image 2.1 Turbo, and FLUX.2 klei
 
 1. Open AURA and go to **Settings → Local server**.
 2. Enter `http://127.0.0.1:1234`, choose **Save**, and select **Test connection**.
-3. Check that the model you want appears in the list. Select the model in **Generate** for a text request or in **Editor** for a supported image operation.
+3. Under **Check model capabilities**, select a model ID. Check readiness, runtime, revisions and supported operations in the code block. A listed ID alone does not establish that the weights have produced an image. [See the Settings panel](screens/Settings.jpg).
+4. Choose a ready model in **Generate** or **Editor**. If the operation is missing, check the selected preset and companion files, restart the launcher and test the connection again. For decomposition, open **Editor → Qwen-Image-Layered**.
 
 Add a preset by name when you need it. You can install or serve any subset, including a single route.
 
@@ -91,6 +92,70 @@ Select one Ideogram runtime per launcher. Bare `serve` prefers native, then BF16
 
 To install a compatible image LoRA for BF16, place `<name>.safetensors` in `$IDEOGRAM_CACHE/adapters/`. Select the adapter and strength in the model controls. For an adapter trained with caption dropout, add a same-stem `<name>.json` beside the weights with `{"captionDropout":true}`. AURA can then send the adapter's guidance scale and negative prompt. [Ideogram image LoRA examples](https://github.com/ideogram-oss/ideogram4.6/tree/8d4685de27e2ba222dee8c757842c923f4cbb67d/examples/lora_training)
 
+## Local model controls
+
+Start with the [model comparison](../README.md#supported-models) for resolutions, reference limits and recommended steps. Z-Image-Turbo and Krea 2 Turbo take text only. MOSS also accepts a layout. For reference edits with Qwen Image 2.1, FLUX.2, FLUX 3, MiniMax or Ideogram, keep the input order deliberate. In the Editor, the target comes first, followed by any composition context and then your references. For painted edits, check [mask support](../README.md#local-painted-masks). FLUX 3 requires a runtime that explicitly reports `transformMask` for that route.
+
+In **Generate** or **Editor → AI transform**, leave **Steps** empty for the server default, select **Recommended** for the checkpoint preset or enter an integer from 1 to 100. If AURA cannot distinguish the two Qwen checkpoints, use 4 for Turbo or 20 for Base. MiniMax always runs six steps. A runtime with fixed steps can show **Clear saved override** when a draft contains another value. Restart an older native Ideogram adapter if it still reports a fixed 12 steps.
+
+For [local Autopilot](../README.md#local-autopilot), use natural language. In Generate, choose **Single Shot** for the JSON prompt modes below. AURA leaves style modifiers out of verbatim JSON.
+
+### MOSS Layout JSON
+
+Choose **MOSS-Image-SFT**, set a square 1K canvas and select **Prompt mode → Layout JSON**. Paste this entire object into the prompt field.
+
+```json
+{
+  "summary": { "caption": "A white poster with the word GARDEN." },
+  "bbox_format": "yxyx",
+  "bbox_coord_space": "abs_centralized",
+  "items": [
+    { "label": "text", "caption": "Green lettering", "text": "GARDEN", "bbox": [-90, -360, 90, 360] }
+  ]
+}
+```
+
+The box spans 720 pixels horizontally and 180 vertically. Coordinates are integer pixels in the order `[top, left, bottom, right]`, measured from the **center** of the image. Keep the edges inside the selected dimensions. Each item needs a label, caption and box. Include the literal `text` for lettering.
+
+### FLUX 3 bounding boxes
+
+Configure a [local vision model](../README.md#local-autopilot) for FLUX 3 prompt expansion, including Single Shot and Editor edits. With no references, enter “A red bicycle against a white wall” in the prompt field. Open **FLUX bounding boxes** and paste this array into **Bounding boxes JSON**.
+
+```json
+[
+  { "id": "bicycle", "desc": "red bicycle", "bbox": [0.2, 0.5, 0.9, 0.95] }
+]
+```
+
+These coordinates use `[top, left, bottom, right]` from **0 to 1**, starting at the top left. The bicycle occupies the right side. Give each box a unique ID. For an edit, identify the first input as `ref_image_0` and give its source and target boxes separately. For example, move a bicycle from left to right with one input image.
+
+```json
+[
+  { "id": "bicycle", "desc": "red bicycle", "from": "ref_image_0",
+    "src_bbox": [0.2, 0.05, 0.9, 0.5], "tgt_bbox": [0.2, 0.5, 0.9, 0.95] }
+]
+```
+
+AURA preserves the specified geometry during expansion. When both FLUX versions support an operation, the picker marks FLUX 3 as preferred. Replaying a saved FLUX.2 step keeps FLUX.2.
+
+### Ideogram captions and edits
+
+Use a loopback URL and check which [Ideogram runtime](#install-a-screened-ideogram-runtime) is active. Each runtime screens prompts, references and results locally. Reference capacity depends on the token budget of the resized inputs.
+
+- **All runtimes** accept Plain text and Verbatim JSON. For JSON, choose Strict or Warnings validation. Start with a random seed or enter a fixed one. Set both dimensions in multiples of 16, from 256 to 8192 pixels per side, with at most 4096 × 4096 pixels in total and an aspect ratio up to 6:1. Leave both blank to use the first image's dimensions for an edit when supported.
+- **BF16 and NF4** add Magic Prompt, advanced sampling (Mu, Std and Alpha) and Snapback. Snapback requires an output matching the first input's dimensions.
+- **BF16** also accepts an installed image LoRA and strength. A LoRA trained with caption dropout can expose guidance scale and a negative prompt.
+
+After a run, inspect **Effective caption** and any warnings. Choose **Use effective caption** to start a Single Shot from that caption. [See the generation controls](screens/Generate.jpg).
+
+### Separate and save layers
+
+Open **Editor → Qwen-Image-Layered**. Choose **Visible composition** or **Selected raster layer**. The second option requires one visible raster layer to be selected. Set **Layer count** to 2–8 and click **Decompose into layers**. Qwen-Image-Layered has its own Steps field with a six-step recommendation. The square working size is 320 × 320 pixels and changes with the aspect ratio. AURA checks the reconstruction and each RGBA layer before replacing the visible target. Undo restores the previous stack. Save a copy and reopen it to keep working on the individual layers.
+
+### Inspect and replay a run
+
+Open [Archive details](screens/Detail.jpg) to compare requested settings with actual dimensions, steps, seed and sampler where available. A saved local run can include the effective caption and runtime, weights and adapter revisions. Replay reuses the saved FLUX 3 caption without a second expansion. If a revision is unavailable, check the active preset and saved run before retrying. Matching settings alone cannot guarantee identical pixels.
+
 ## Verify generation and editing
 
 Run the smoke command from a second terminal with the same `SD_PORT` and `SD_ORIGINS`. The command verifies the route, checks a configured browser preflight, and leaves request JSON and PNGs in the printed temporary directory.
@@ -104,7 +169,7 @@ NO_OPEN=1 scripts/local-image-server.sh test qwen-image-layered
 
 Z-Image uses a 1024 × 1024 bilingual sign prompt. Krea uses a text-only style prompt. MOSS generates from plain text and two layouts with the text and object positions reversed. Qwen checks transparency and a reference edit. FLUX 3, MiniMax and Ideogram also submit an edit with two ordered references. The Qwen-Image-Layered smoke sends a non-square source to `/sdcpp/v1/img_gen`, polls the returned job on the same route, and verifies three ordered PNGs. The first is a reconstruction. The next two are the editable RGBA layers.
 
-For a dry connection check, `curl -fsS http://127.0.0.1:1234/v1/models` lists the configured models. `serve` exposes native async and capability routes under `/upstream/<model-id>/`. `start` exposes those routes at the server root. For a live browser check, generate the same fixture in AURA, save it to **Archive**, and reopen it. For Qwen-Image-Layered, use **Editor → Decompose into layers** and verify that the foreground moves independently and the new layers survive save and reopen.
+For a dry connection check, `curl -fsS http://127.0.0.1:1234/v1/models` lists the configured models. `serve` exposes native async and capability routes under `/upstream/<model-id>/`. `start` exposes those routes at the server root. For a live browser check, generate the same fixture in AURA, save it to **Archive**, and reopen it. For Qwen-Image-Layered, use **Editor → Qwen-Image-Layered → Decompose into layers** and verify that the foreground moves independently and the new layers survive save and reopen.
 
 After setup, keep the image and vision servers on loopback. A local Autopilot run uses the selected local vision server for prompt creation and evaluation. FLUX 3 prompt expansion also uses the selected local vision server. Run the application and both backends with outbound access blocked to verify your installation offline.
 
@@ -118,7 +183,7 @@ After setup, keep the image and vision servers on loopback. A local Autopilot ru
 | MOSS-Image-SFT | Offline AURA Single Shot, Archive reopen, and one Autopilot iteration with local vision evaluation passed. The two 1152 × 864 image requests took 225.4 and 226.1 seconds. Two seed-42 640 × 448 native layout requests on Metal `1f84309` took 69.3 and 62.8 seconds. RADTAG was readable in both and the bicycle moved from right to left when the boxes were mirrored. The mirrored lettering spanned the canvas. Right-hand text-box placement remains open. [#228](https://github.com/rupertgermann/ai-image-aura/issues/228) |
 | Qwen-Image-Layered | The editor separated a 512 × 512 teapot image into two 320 × 320 RGBA layers in 140 seconds on Metal `88411ef` using the six-step default. The shadow stayed on the background. Both layers remained editable after saving a copy and reopening it from Archive. [#229](https://github.com/rupertgermann/ai-image-aura/issues/229) |
 | Krea 2 Turbo and FLUX 3 Image Klein | Real image output, including Krea filtering and FLUX 3 reference layouts, requires an authorized checkpoint. [#225](https://github.com/rupertgermann/ai-image-aura/issues/225) · [#224](https://github.com/rupertgermann/ai-image-aura/issues/224) |
-| Ideogram 4.6 dev | AURA generated and displayed a 512 × 512 PNG in 145.6 seconds with the native INT8 preset on Metal `1f84309`, including offline text and image screening. Ten loopback HTTP fixture checks passed. BF16 on Apple Silicon and NF4 on CUDA or ROCm remain unverified. [#220](https://github.com/rupertgermann/ai-image-aura/issues/220) |
+| Ideogram 4.6 dev | AURA generated and displayed a 512 × 512 PNG in 145.6 seconds with the native INT8 preset on Metal `1f84309`, including offline text and image screening. A [later eight-step comparison](https://github.com/rupertgermann/ai-image-aura/pull/262) produced identical PNGs with CPU and Metal screening in 157.48 and 77.05 seconds respectively. System load varied. BF16 on Apple Silicon and NF4 on CUDA or ROCm remain unverified. [#220](https://github.com/rupertgermann/ai-image-aura/issues/220) |
 | MiniMax-H3-Image | Real-weight checks are tracked in #227. [#227](https://github.com/rupertgermann/ai-image-aura/issues/227) |
 
 ## Update or roll back

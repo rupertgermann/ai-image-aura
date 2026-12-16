@@ -6,10 +6,9 @@ term exactly as defined here; don't drift to the listed synonyms-to-avoid.
 
 ## Image model
 
-A user-selectable engine that turns a prompt (plus optional reference images)
-into an image. The image model is chosen **per generation** in the Generate view
-and per AI transform in the Editor view. It is recorded on every saved image and
-every lineage step.
+A model that generates images, edits artwork or separates an image into
+layers. Generate and Editor offer models according to the requested operation.
+Saved history retains the identity of the model used for that step.
 
 See [Supported models](README.md#supported-models) for the available choices.
 
@@ -34,24 +33,43 @@ Current values: **OpenAI**, **Google**, **Local server**.
 
 ## Local server
 
-A user-run image server using stable-diffusion.cpp's `sd-server`, directly or
-behind llama-swap, with an OpenAI-compatible images API. It needs a configured
-server URL and no API key.
+A user-run service that provides one or more local image models. It can expose
+different operations for each model, including generation, reference edits,
+painted masks and layer decomposition.
 
-- Avoid "llama.cpp server" as a synonym: llama.cpp does not host image models.
+## Preset
+
+A named installation choice for a local model and its companion files.
+Different presets may share an image model ID, as with Qwen Base and Turbo or
+the three Ideogram runtimes.
+
+## Local model route
+
+The image model a local server exposes under a specific ID, together with its
+readiness, runtime, weight revision and available operations.
 
 ## Reasoning model
 
-The model Autopilot uses for its language/vision steps — goal-to-prompt
-translation, satisfaction evaluation (which looks at the generated image), and
-prompt refinement. Selected **independently of the image model**.
+The model Autopilot uses to turn a goal into a prompt, evaluate an image and
+refine the prompt. Each run pairs an image model with a compatible
+[reasoning model](README.md#autopilot-reasoning-models).
 
-Current values are `gpt-6.2-sol` (OpenAI), `gemini-2.5-flash` (Google), and
-**Local vision model** (configured model ID on a separate Ollama or LM Studio
-server).
+## Local vision model
 
-- Not the same thing as the **image model**. An Autopilot run pairs one image
-  model with one reasoning model; they may belong to different providers.
+A reasoning model served on the user's own machine that accepts both images
+and text. It can evaluate Autopilot results and expand FLUX 3 prompts, including
+those supplied outside Autopilot.
+
+## Effective caption
+
+The caption used for image generation after any prompt expansion or structured
+layout processing. The original prompt remains available separately.
+
+## Local run
+
+The record of a local generation or edit. It can include the effective caption,
+input order, runtime and weight revisions, sampling options and actual parameters
+for an individual result.
 
 ## Reference image
 
@@ -79,6 +97,21 @@ time. Distinct from requested generation settings, which are what the user asked
 for before the provider processed the run. Actual parameters are recorded only
 when reported or measured; do not infer missing provider values.
 
+## Lineage
+
+The saved creative history of an image, including its origins, edits,
+Autopilot iterations and branches.
+
+## Lineage step
+
+One recorded event in a lineage. A step can retain the prompt, model,
+references, settings and result needed to inspect or replay that event.
+
+## Replay
+
+Restoring a recorded step and its available inputs in Generate or Editor.
+A fork starts a new branch of saved history from a chosen step.
+
 ## Favorite
 
 A user-marked archive image kept easy to find with the Archive favorites filter.
@@ -94,8 +127,27 @@ records creative history.
 
 ## Raster image layer
 
-An image layer whose content is bitmap artwork. This is the only kind of image
-layer in the first layered Editor experience.
+An image layer whose content is bitmap artwork. Base layers, raster uploads,
+AI results and decomposed layers are raster image layers.
+
+## Text layer
+
+A layer with editable wording, font family, size and color.
+
+## Shape layer
+
+A rectangle or ellipse with editable dimensions, fill and stroke.
+
+## SVG layer
+
+An uploaded layer that retains static vector artwork so it can be rendered at
+the layer's current size.
+
+## Layer decomposition
+
+An Editor operation that separates the visible composition or one selected
+visible raster layer into multiple editable raster layers with transparency.
+The complete set replaces the visible target as one undoable change.
 
 ## AI result layer
 
@@ -105,20 +157,20 @@ Distinct from an **AI edit** lineage step, which records creative history.
 
 ## AI transform target
 
-The layer selection sent to an AI transform as the image content to change.
+The selected visible artwork or visible composition sent for an AI edit.
 Distinct from **reference images** and composition context, which guide the AI
 transform without defining the target layer content.
 
 ## Transform mask
 
-A transient painted mask for an AI transform target. Painted areas are editable
+A painted region that limits an AI edit and can be saved with its lineage step. Painted areas are editable
 by the image model; unpainted areas should remain protected. A transform mask is
 drawn over the AI transform target, not the whole Editor composition, and is
 distinct from **reference images** and composition context.
 
 ## Uploaded layer
 
-A raster image layer created from an image file the user adds to the visible
+A raster image layer or SVG layer created from a file the user adds to the visible
 Editor composition. Distinct from a **reference image**, which guides generation
 or editing without becoming part of the visible artwork.
 
