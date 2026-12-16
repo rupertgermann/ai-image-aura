@@ -189,6 +189,7 @@ test('Autopilot optimizes, evaluates with vision, and refines through local endp
     await page.getByRole('button', { name: 'Create starting prompt', exact: true }).click();
     const prompt = page.getByLabel('Starting prompt', { exact: true });
     await expect(prompt).toHaveValue(startingPrompt);
+    await page.getByRole('button', { name: 'Recommended: 4' }).click();
     await runAutopilot(page);
 
     await expect(page.getByText('Best Autopilot Result: iteration 2', { exact: true })).toBeVisible();
@@ -209,7 +210,8 @@ test('Autopilot optimizes, evaluates with vision, and refines through local endp
         Array.from({ length: 4 }, () => ({ model: visionModel })),
     );
     expect(JSON.stringify(requests[0].body)).toContain(goal);
-    expect(requests[1].body).toMatchObject({ model: 'flux-2-klein-4b', prompt: startingPrompt, n: 1 });
+    const sampling = ' <sd_cpp_extra_args>{"sample_params":{"sample_steps":4}}</sd_cpp_extra_args>';
+    expect(requests[1].body).toMatchObject({ model: 'flux-2-klein-4b', prompt: startingPrompt + sampling, n: 1 });
     for (const index of [2, 5]) {
         expect(requests[index].body).toMatchObject({
             messages: expect.arrayContaining([expect.objectContaining({
@@ -224,7 +226,7 @@ test('Autopilot optimizes, evaluates with vision, and refines through local endp
         });
     }
     expect(JSON.stringify(requests[3].body)).toContain(firstFeedback);
-    expect(requests[4].body).toMatchObject({ model: 'flux-2-klein-4b', prompt: refinedPrompt, n: 1 });
+    expect(requests[4].body).toMatchObject({ model: 'flux-2-klein-4b', prompt: refinedPrompt + sampling, n: 1 });
     await testInfo.attach('local-endpoint-requests', { body: JSON.stringify({ requests, unexpectedExternal }, null, 2), contentType: 'application/json' });
     await page.screenshot({ path: testInfo.outputPath('local-autopilot-result.png'), fullPage: true });
 });

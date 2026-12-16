@@ -257,7 +257,9 @@ class Adapter:
             sampling = {key: numeric(settings.get(key, default), key) for key, default in DEFAULT_SAMPLING.items()}
             if type(sampling["steps"]) is not int or not 1 <= sampling["steps"] <= 100 or sampling["std"] <= 0:
                 raise ValueError("Use 1–100 sampling steps and a standard deviation greater than zero.")
-            if sampling != DEFAULT_SAMPLING and not features["advancedSampling"]:
+            if not features["advancedSampling"] and any(
+                sampling[key] != default for key, default in DEFAULT_SAMPLING.items() if key != "steps"
+            ):
                 raise ValueError("Advanced sampling needs the BF16 or official NF4 runtime.")
             if settings.get("guidanceScale", 1) != 1 or "negativePrompt" in settings:
                 if not adapter or not adapter.caption_dropout:

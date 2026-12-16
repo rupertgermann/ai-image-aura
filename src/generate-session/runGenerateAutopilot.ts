@@ -4,7 +4,7 @@ import { getActiveGenerateModel, getImageModelDraftKey, type GenerateBatchSnapsh
 import type { LineageStore } from '../lineage/LineageStore';
 import type { GenerateImageInput, ImageWorkflow } from '../image-workflow/ImageWorkflow';
 import { imageWorkflow } from '../image-workflow/ImageWorkflow';
-import { isNewLocalImageModelSlug, LOCAL_REASONING_MODEL, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { isLocalImageModelSlug, isNewLocalImageModelSlug, LOCAL_REASONING_MODEL, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import { buildImageModelGenerateReferenceRunPlan } from '../image-models/ImageModelControls';
 import type { ApiCostLedger } from '../db/types';
 import { withLocalImageRun } from '../db/actualImageParameters';
@@ -42,7 +42,7 @@ export async function runGenerateAutopilot(input: RunGenerateAutopilotInput): Pr
     const controls = runDraft[getImageModelDraftKey(runDraft.model)];
     if (controls) controls.batchSize = 1;
     const imageModel = getActiveGenerateModel(runDraft);
-    const usesLocalOptions = isNewLocalImageModelSlug(runDraft.model);
+    const usesLocalOptions = isLocalImageModelSlug(runDraft.model);
     const referenceRunPlan = buildImageModelGenerateReferenceRunPlan(runDraft.model, input.referenceImages);
     if (referenceRunPlan.referenceLimitError) throw new Error(referenceRunPlan.referenceLimitError);
     if (usesLocalOptions && runDraft.localOptions?.promptMode === 'json') {
@@ -73,7 +73,7 @@ export async function runGenerateAutopilot(input: RunGenerateAutopilotInput): Pr
         },
         imageCredential: input.imageCredential,
         getProviderCredential: input.getProviderCredential,
-        reasoningModel: usesLocalOptions ? LOCAL_REASONING_MODEL : input.reasoningModel,
+        reasoningModel: isNewLocalImageModelSlug(runDraft.model) ? LOCAL_REASONING_MODEL : input.reasoningModel,
         localReasoning: input.localReasoning,
         initialParentStepId: originalSource?.stepId ?? null,
         initialCostLedger: input.initialCostLedger,

@@ -6,7 +6,7 @@ import {
     mapImageModelGenerateProviderRequest,
     type ImageModelSelection,
 } from '../image-models/ImageModelControls';
-import { DEFAULT_IMAGE_MODEL, LOCAL_PROVIDER, QWEN_IMAGE_2_1_IMAGE_MODEL, isNewLocalImageModelSlug, resolveImageModelConfig, type ImageModelSlug, type NanoBananaAspectRatio, type NanoBananaImageSize } from '../utils/openaiModels';
+import { DEFAULT_IMAGE_MODEL, LOCAL_PROVIDER, QWEN_IMAGE_2_1_IMAGE_MODEL, isLocalImageModelSlug, isNewLocalImageModelSlug, resolveImageModelConfig, type ImageModelSlug, type NanoBananaAspectRatio, type NanoBananaImageSize } from '../utils/openaiModels';
 import { imageProviderRegistry, type ImageProvider, type ImageProviderRegistry, type ImageProviderResponse } from './ImageProvider';
 import { buildImageCostLedger } from '../costs/apiCost';
 import type { ApiCostLedger } from '../db/types';
@@ -111,7 +111,7 @@ export function createImageWorkflow(
                     model,
                     prompt: buildGenerationPrompt(input),
                     ...providerRequest,
-                    ...(isNewLocalImageModelSlug(modelSlug) ? {
+                    ...(isLocalImageModelSlug(modelSlug) ? {
                         local: {
                             originalPrompt: input.prompt,
                             options: input.localOptions,
@@ -166,7 +166,7 @@ export function createImageWorkflow(
                 prompt: input.prompt,
                 maskImage: input.maskImage,
                 ...providerRequest,
-                ...(isNewLocalImageModelSlug(modelSlug) ? {
+                ...(isLocalImageModelSlug(modelSlug) ? {
                     local: {
                         originalPrompt: input.prompt,
                         sourceDimensions: input.sourceDimensions,

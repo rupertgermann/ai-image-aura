@@ -29,18 +29,19 @@ export function planLayerDecompositionTarget(draft: EditorDraft, mode: Decomposi
     };
 }
 
-export async function runLayerDecomposition({ draft, plan, credential, layerCount, signal }: {
+export async function runLayerDecomposition({ draft, plan, credential, layerCount, steps, signal }: {
     draft: EditorDraft;
     plan: AiTransformTargetPlan;
     credential: string;
     layerCount: number;
+    steps?: number;
     signal: AbortSignal;
 }): Promise<EditorDraft> {
     const { width, height } = plan.targetBounds;
     const sourceDimensions = { width, height };
     const sourceImage = await renderAiTransformTarget(draft, plan);
     signal.throwIfAborted();
-    const result = await imageWorkflow.decompose({ credential, sourceImage, sourceDimensions, layerCount, signal });
+    const result = await imageWorkflow.decompose({ credential, sourceImage, sourceDimensions, layerCount, steps, signal });
     await Promise.all([result.reconstruction, ...result.layers].map(async (url) => {
         const image = new Image();
         image.src = url;

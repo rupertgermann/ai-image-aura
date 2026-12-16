@@ -74,6 +74,7 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
             headers: { 'content-type': request.headers()['content-type'] },
         }).formData();
         const mask = form.get('mask');
+        expect(form.get('prompt')).toBe(`${prompt} <sd_cpp_extra_args>{"sample_params":{"sample_steps":7}}</sd_cpp_extra_args>`);
         expect(form.get('size')).toBe(`${geometry.width}x${geometry.height}`);
         if (!(mask instanceof File)) throw new Error('Local edit was missing its mask');
         masks.push(Buffer.from(await mask.arrayBuffer()));
@@ -103,6 +104,7 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
     await page.getByRole('button', { name: 'Decal 100%', exact: true }).click();
     await page.locator('.ai-edit-section > summary').click();
     await page.getByLabel('AI transformation prompt').fill(prompt);
+    await page.getByRole('spinbutton', { name: 'Steps', exact: true }).fill('7');
     await page.getByRole('button', { name: 'Mask', exact: true }).click();
     const canvas = page.getByRole('dialog', { name: 'Transform mask' }).locator('canvas');
     await expect(canvas).toHaveJSProperty('width', geometry.width);
@@ -178,6 +180,7 @@ test('a saved Local mask replays on its offset selected layer', async ({ page, c
     await details.getByRole('button', { name: 'Load in Editor', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit Mask', exact: true })).toBeVisible();
     await expect(page.getByLabel('AI transformation prompt')).toHaveValue(prompt);
+    await expect(page.getByRole('spinbutton', { name: 'Steps', exact: true })).toHaveValue('7');
     await page.getByRole('button', { name: 'Edit Mask', exact: true }).click();
     await expect(canvas).toHaveJSProperty('width', geometry.width);
     await expect(canvas).toHaveJSProperty('height', geometry.height);

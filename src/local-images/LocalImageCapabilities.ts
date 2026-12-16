@@ -22,6 +22,7 @@ export interface LocalImageRouteFeatures extends ImageModelOperations {
     magicPrompt: boolean;
     snapback: boolean;
     imageLora: boolean;
+    samplingSteps: boolean;
     advancedSampling: boolean;
     editExactSize: boolean;
 }
@@ -205,6 +206,9 @@ function parseRoute(id: LocalImageModelSlug, routing: LocalImageModelRoute['rout
             magicPrompt: reported.magicPrompt === true,
             snapback: reported.snapback === true,
             imageLora: reported.imageLora === true,
+            samplingSteps: id === IDEOGRAM_4_6_DEV_IMAGE_MODEL
+                ? reported.samplingSteps === true || reported.advancedSampling === true
+                : id !== MINIMAX_H3_IMAGE_MODEL,
             advancedSampling: reported.advancedSampling === true,
             editExactSize: reported.editExactSize === true,
         },

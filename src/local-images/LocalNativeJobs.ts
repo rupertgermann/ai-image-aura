@@ -1,6 +1,6 @@
 import { fileToDataURL } from '../utils/file';
 import { QWEN_IMAGE_LAYERED_IMAGE_MODEL } from '../utils/openaiModels';
-import type { LocalImageRun } from './LocalImageRun';
+import { validSamplingSteps, type LocalImageRun } from './LocalImageRun';
 import { discoverLocalImageModel, upstreamModelPrefix, type LocalImageModelRoute } from './LocalImageCapabilities';
 import { readLocalPng } from './LocalImagePng';
 
@@ -11,6 +11,7 @@ export interface DecomposeImageInput {
     sourceImage: Blob;
     sourceDimensions: { width: number; height: number };
     layerCount: number;
+    steps?: number;
     signal?: AbortSignal;
 }
 
@@ -22,6 +23,7 @@ export interface DecomposeImageResult {
 
 export async function decomposeLocalImage(input: DecomposeImageInput, fetchImpl: typeof fetch): Promise<DecomposeImageResult> {
     if (!QWEN_LAYER_COUNTS.some((count) => count === input.layerCount)) throw new Error('Choose between two and eight layers.');
+    if (!validSamplingSteps(input.steps)) throw new Error('Choose a whole number of steps from 1 to 100.');
     const { width, height } = input.sourceDimensions;
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
         throw new Error('The image to decompose needs valid dimensions.');
@@ -50,7 +52,7 @@ export async function decomposeLocalImage(input: DecomposeImageInput, fetchImpl:
             batch_count: 1,
             qwen_image_layers: input.layerCount,
             ref_images: [image],
-            sample_params: { sample_method: 'euler', flow_shift: 1, guidance: { txt_cfg: guidanceScale } },
+            sample_params: { sample_method: 'euler', sample_steps: input.steps, flow_shift: 1, guidance: { txt_cfg: guidanceScale } },
             output_format: 'png',
         },
         fetchImpl,
@@ -77,7 +79,7 @@ export async function decomposeLocalImage(input: DecomposeImageInput, fetchImpl:
             weightRevision: route.weightRevision,
             originalPrompt: '',
             effectiveCaption: '',
-            options: { width: requestedWidth, height: requestedHeight, guidanceScale },
+            options: { width: requestedWidth, height: requestedHeight, guidanceScale, steps: input.steps },
             actual: { width: reconstruction.width, height: reconstruction.height, layerCount: layers.length },
         },
     };

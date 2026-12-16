@@ -147,7 +147,7 @@ export function useEditorController({
         }
     }, [adjustments, aiPrompt, imageCredential, commitDraft, draft, hasPendingImports, isCanvasReady, isCurrentDraft, localReasoning, maskImage, model, referenceImages]);
 
-    const decompose = useCallback(async (credential: string, plan: AiTransformTargetPlan, layerCount: number) => {
+    const decompose = useCallback(async (credential: string, plan: AiTransformTargetPlan, layerCount: number, steps?: number) => {
         if (!draft || !isCanvasReady || !isCurrentDraft(draft) || hasPendingImports() || operationInProgress.current) return;
 
         const controller = new AbortController();
@@ -156,7 +156,7 @@ export function useEditorController({
         setDecomposing(true);
         setAiError(null);
         try {
-            const nextDraft = await runLayerDecomposition({ draft, plan, credential, layerCount, signal: controller.signal });
+            const nextDraft = await runLayerDecomposition({ draft, plan, credential, layerCount, steps, signal: controller.signal });
             if (isCurrentDraft(draft)) commitDraft(nextDraft);
         } catch (error: unknown) {
             if (isCurrentDraft(draft)) setAiError(error instanceof Error ? error.message : 'Layer decomposition failed.');

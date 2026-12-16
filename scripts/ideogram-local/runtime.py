@@ -69,7 +69,7 @@ class NativeClient:
         if status.get("current_mode") != "img_gen" or not isinstance(runtime, dict) or runtime.get("state") != "configured":
             raise RuntimeUnavailable("The native Ideogram model is missing from sd-server. Check its weights and restart.")
 
-    def render(self, caption: str, references: list, size: tuple[int, int], seed: int):
+    def render(self, caption: str, references: list, size: tuple[int, int], seed: int, steps: int):
         from PIL import Image
 
         job = self.request("/sdcpp/v1/img_gen", {
@@ -77,7 +77,7 @@ class NativeClient:
             "ref_images": [base64.b64encode(png_bytes(image)).decode() for image in references],
             "width": size[0], "height": size[1], "seed": seed, "batch_count": 1,
             "sample_params": {
-                "sample_method": "euler", "scheduler": "logit_normal", "sample_steps": 12, "guidance": {"txt_cfg": 1.0},
+                "sample_method": "euler", "scheduler": "logit_normal", "sample_steps": steps, "guidance": {"txt_cfg": 1.0},
             },
             "output_format": "png", "embed_image_metadata": False,
         })
@@ -156,6 +156,7 @@ class Runtime:
             "magicPrompt": self.magic_available,
             "snapback": self.name != NATIVE,
             "imageLora": self.name == BF16,
+            "samplingSteps": True,
             "advancedSampling": self.name != NATIVE,
             "editExactSize": self.name != NATIVE,
         }
@@ -269,7 +270,7 @@ class Runtime:
     def render(self, caption: str, references: list, target: tuple[int, int], size: tuple[int, int] | None,
                seed: int, sampling: dict, snapback: bool, adapter: ImageAdapter | None, strength: float):
         if self.name == NATIVE:
-            return self.native.render(caption, references, target, seed)
+            return self.native.render(caption, references, target, seed, sampling["steps"])
         pipe = self.load_pipeline()
         width, height = size if size else (None, None)
         common = {"reference_images": [references] if references else None,

@@ -40,6 +40,11 @@ export function getRequestedArchiveParameters(image: ArchiveImage): RequestedIma
     };
 }
 
+export function getActualImageSize(parameters?: ActualImageParameters) {
+    const actual = parameters?.localRun?.actual;
+    return formatDimensions(actual?.width, actual?.height) ?? parameters?.size;
+}
+
 export function buildActualParameterDetails(input: {
     actualParameters?: ActualImageParameters;
     requestedParameters?: RequestedImageParameters;
@@ -51,7 +56,7 @@ export function buildActualParameterDetails(input: {
 
     const rows: ActualParameterRow[] = [];
     const localRun = actualParameters.localRun;
-    const actualSize = formatDimensions(localRun?.actual.width, localRun?.actual.height) ?? actualParameters.size;
+    const actualSize = getActualImageSize(actualParameters);
     if (actualSize) {
         rows.push(buildRow('Size', input.requestedParameters?.size, actualSize));
     }

@@ -163,6 +163,8 @@ curl -fsS http://127.0.0.1:1234/v1/models | python3 -c 'import json, sys; print(
 
 In **Settings → Local server**, select **Test connection**, then **Check model capabilities**. With the default pair, the three optional models and all four downloads installed, the server lists nine model IDs. Generate and Editor show the models that support the selected operation. Use Qwen Image Layered in **Editor → Decompose into layers**.
 
+In **Generate** and **Editor → AI transform**, set **Steps** to a whole number from 1 to 100 or click **Recommended** to apply the model preset. Clear the field to use the server default. Higher values take longer and may reduce quality on Turbo models. Qwen Image Layered has its own Steps field. MiniMax H3 uses a fixed six-step schedule. If native Ideogram still shows a fixed 12 steps after updating AURA, restart the local image server to load the updated adapter.
+
 ### Qwen Image 2.1 local server
 
 Run `scripts/local-image-server.sh setup turbo`, then `scripts/local-image-server.sh start turbo`. Run `scripts/local-image-server.sh test qwen-image-2.1` in a second terminal. Use `qwen` in place of `turbo` to install and start the base checkpoint.
