@@ -460,7 +460,7 @@ def main():
     cache = args.cache_dir.resolve()
     runtime = Runtime(args.runtime, cache, device=args.device, native=native,
                       native_revision=args.native_revision, native_weights=args.native_weights_id)
-    app = Adapter(runtime, Screening(cache))
+    app = Adapter(runtime, Screening(cache, device=args.device))
     if args.check:
         app.initialize(check_only=True)
         if app.startup_error:
