@@ -1,5 +1,6 @@
+import { persistentTest as test } from './fixtures/persistentBrowser';
 import { readFile, writeFile } from 'node:fs/promises';
-import { expect, test, type Page, type Response as BrowserResponse } from '@playwright/test';
+import { expect, type Page, type Response as BrowserResponse } from '@playwright/test';
 import { FLUX_2_KLEIN_4B_IMAGE_MODEL, OPENAI_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL } from '../src/utils/openaiModels';
 
 const localServer = process.env.AURA_E2E_LOCAL_BASE_URL;

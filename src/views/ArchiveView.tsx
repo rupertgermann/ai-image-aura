@@ -14,7 +14,7 @@ interface ArchiveViewProps {
     onFavoritesOnlyChange: (value: boolean) => void;
     loading: boolean;
     error: Error | null;
-    onRetry: () => void;
+    onRetry?: () => void;
     onOpenGenerate: () => void;
     selectedIds: Set<string>;
     onLoadError: (error: Error) => void;
@@ -110,7 +110,7 @@ const ArchiveView: React.FC<ArchiveViewProps> = ({
                 </div>
             </header>
 
-            {error && <div className="error-message" role="alert">{error.message} <button className="inline-link" onClick={onRetry}>Try again</button></div>}
+            {error && onRetry && <div className="error-message" role="alert">{error.message} <button className="inline-link" onClick={onRetry}>Try again</button></div>}
             <div className="archive-results"><Presence>{loading && images.length === 0 ? (
                 <div key="loading" className="empty-state" role="status"><Loader2 className="spin" size={28} /><p>Loading your archive…</p></div>
             ) : error && images.length === 0 ? null : images.length === 0 ? (

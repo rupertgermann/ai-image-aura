@@ -8,7 +8,7 @@ import { useAppNotifications } from './useAppNotifications';
 import { useAppPreferences } from './useAppPreferences';
 import { useArchiveImage, useImageArchive } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import { initializeAuraPersistence } from '../db/AuraPersistence';
+import { archiveDatabase, initializeAuraPersistence } from '../db/AuraPersistence';
 import { saveArchiveImage, type EditorSaveContext, type GenerationSaveRequest } from '../archive/saveArchiveImage';
 import { clearEditorDraft } from '../editor/editorDraftStorage';
 import { lineageStore } from '../lineage/LineageStore';
@@ -50,7 +50,7 @@ export function useAppController() {
     const { models: localImageModels, refresh: testLocalImageConnection } = useLocalImageModels(getCredential('local'));
     const { toasts, addToast, removeToast, notifyError } = useAppNotifications();
     const handleArchiveError = useCallback((error: Error, operation: 'load' | 'save' | 'delete') => {
-        notifyError(error, `Archive ${operation} failed`);
+        if (error !== archiveDatabase.getFailure()) notifyError(error, `Archive ${operation} failed`);
     }, [notifyError]);
     const [params] = useState(() => new URLSearchParams(globalThis.location?.search));
     const archiveManifestUrl = params.get('archiveManifest');
@@ -78,11 +78,13 @@ export function useAppController() {
     const recoveryStartedRef = useRef(false);
 
     useEffect(() => {
-        initializeAuraPersistence().catch((error) => {
-            const nextError = error instanceof Error ? error : new Error('Failed to initialize local storage');
-            notifyError(nextError, 'Storage initialization failed');
-        });
-    }, [notifyError]);
+        // ArchiveStorageWarning stays visible even when the failed operation was a background check.
+        const timer = window.setInterval(() => {
+            archiveDatabase.check().catch(() => window.clearInterval(timer));
+        }, 180_000);
+        initializeAuraPersistence().catch(() => window.clearInterval(timer));
+        return () => window.clearInterval(timer);
+    }, []);
 
     useEffect(() => {
         if (recoveryStartedRef.current) {
@@ -391,7 +393,7 @@ export function useAppController() {
             onFavoritesOnlyChange: archiveController.setFavoritesOnly,
             loading: archiveLoading,
             error: archiveError,
-            onRetry: refresh,
+            onRetry: archiveError === archiveDatabase.getFailure() ? undefined : refresh,
             onOpenGenerate: () => changeView('generate'),
             selectedIds: archiveController.selectedIds,
             onDeleteImage: (id: string) => archiveController.requestDelete([id]),

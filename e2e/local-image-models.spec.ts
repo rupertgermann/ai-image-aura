@@ -1,3 +1,4 @@
+import { persistentTest } from './fixtures/persistentBrowser';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type BrowserContext, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
@@ -879,7 +880,7 @@ test('Qwen decomposition rejects incomplete jobs and preserves movable RGBA laye
     await page.screenshot({ path: testInfo.outputPath('reopened-decomposition.png') });
 });
 
-test('live Z-Image generates a bilingual sign, replays its saved run and completes local Autopilot', async ({ context, page, baseURL }, testInfo) => {
+persistentTest('live Z-Image generates a bilingual sign, replays its saved run and completes local Autopilot', async ({ context, page, baseURL }, testInfo) => {
     const imageUrl = process.env.AURA_E2E_Z_IMAGE_URL;
     const visionUrl = process.env.AURA_E2E_LOCAL_VISION_URL;
     if (!imageUrl || !visionUrl) {

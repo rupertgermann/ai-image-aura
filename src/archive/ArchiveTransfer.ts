@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { storage } from '../services/StorageService';
 import type { ArchiveStore } from './ArchiveStore';
 import { isRasterLayer, type ArchiveImage, type ArchiveLayer, type ArchiveLayerStack } from '../db/types';
 import { prepareLayerContent } from '../editor/layerContent';
@@ -45,6 +46,34 @@ export interface ArchiveImportSummary {
     importedStepIds: string[];
     brokenParentReferences: Array<{ stepId: string; parentStepId: string }>;
     missingAssetFiles: string[];
+}
+
+// Rescue only local assets. Unlike a normal archive ZIP, this never queries SQLite.
+export async function downloadRecoveryZip() {
+    const zip = new JSZip();
+    let saved = 0;
+    let skipped = 0;
+    for (const key of await storage.listKeys()) {
+        if (!/^(img|ref|layer)_/.test(key)) continue;
+        try {
+            const url = await storage.load(key);
+            if (!url?.startsWith('data:image/')) throw new Error();
+            const name = encodeURIComponent(key);
+            if (url.startsWith('data:image/svg+xml;charset=utf-8,')) {
+                zip.file(name + '.svg.txt', decodeURIComponent(url.slice(url.indexOf(',') + 1)));
+            } else {
+                const bytes = await imageUrlToBytes(url);
+                const type = rasterMimeType(bytes);
+                zip.file(name + '.' + (type ? rasterFileExtension(type) : 'bin'), bytes);
+            }
+            saved++;
+        } catch {
+            skipped++;
+        }
+    }
+    if (!saved) throw new Error('No readable archive files found.');
+    downloadBlob(await zip.generateAsync({ type: 'blob' }), 'aura-recovery.zip');
+    return { saved, skipped };
 }
 
 export async function downloadArchiveImagesAsZip(images: ArchiveImage[]) {

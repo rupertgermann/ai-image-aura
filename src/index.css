@@ -2654,3 +2654,11 @@ input[type="checkbox"] { accent-color: var(--color-accent-text); }
     .theme-toggle { margin: 0; padding-inline: 10px; }
     .theme-toggle span { display: none; }
 }
+
+.archive-warning {
+    display: grid;
+    justify-items: start;
+    gap: var(--spacing-8);
+    margin-bottom: var(--spacing-24);
+    border-left: 3px solid var(--color-status-error);
+}
