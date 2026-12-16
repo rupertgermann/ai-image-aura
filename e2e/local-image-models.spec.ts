@@ -758,8 +758,8 @@ test('MiniMax Editor puts its target and context before reordered references and
 test('Qwen decomposition rejects incomplete jobs and preserves movable RGBA layers across undo and Archive reopen', async ({ context, page, baseURL }, testInfo) => {
     const unexpected = await routeLocalDiscovery(context, baseURL);
     const { width, height } = { width: 96, height: 64 };
-    const pngWidth = 768;
-    const pngHeight = 512;
+    const pngWidth = 384;
+    const pngHeight = 256;
     await configureImageServer(page);
     const source = await makePng(page, { width, height, color: '#203020' });
     const reconstruction = await makePng(page, { width: pngWidth, height: pngHeight, color: '#ffffff' });

@@ -232,8 +232,8 @@ preset_args() {
         moss-image-sft) steps=20; cfg=3.0; extra=(--flow-shift 5) ;;
         flux-3-image-klein) steps=16; cfg=1.0 ;;
         minimax-h3-image) steps=6; cfg=1.0; extra=(--sigmas minimax-h3-image --rng cpu --vae-tiling) ;;
-        qwen-image-layered) steps=20; cfg=2.5; extra=(--flow-shift 1.0) ;;
-        ideogram-4.6-dev) steps=12; cfg=1.0; extra=(--sigmas logit_normal) ;;
+        qwen-image-layered) steps=6; cfg=2.5; extra=(--width 320 --height 320 --flow-shift 1.0) ;;
+        ideogram-4.6-dev) steps=12; cfg=1.0; extra=(--scheduler logit_normal) ;;
     esac
     local offload_default=1
     [[ "$(uname)" != Darwin ]] || offload_default=0

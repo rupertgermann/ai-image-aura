@@ -34,9 +34,10 @@ export async function decomposeLocalImage(input: DecomposeImageInput, fetchImpl:
     }
 
     const snap = (edge: number) => Math.round(edge / 32) * 32;
-    const requestedWidth = Math.max(64, snap(640 * Math.sqrt(width / height)));
-    const requestedHeight = Math.max(64, snap(640 * Math.sqrt(height / width)));
-    if (requestedWidth > 4096 || requestedHeight > 4096) throw new Error('This image is too narrow for the 640-pixel Qwen-Image-Layered bucket.');
+    const edge = 320;
+    const requestedWidth = Math.max(64, snap(edge * Math.sqrt(width / height)));
+    const requestedHeight = Math.max(64, snap(edge * Math.sqrt(height / width)));
+    if (requestedWidth > 4096 || requestedHeight > 4096) throw new Error(`This image is too narrow for the ${edge}-pixel Qwen-Image-Layered bucket.`);
 
     const image = await fileToDataURL(input.sourceImage);
     const guidanceScale = 2.5;
