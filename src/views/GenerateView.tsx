@@ -24,7 +24,7 @@ import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalIm
 import { LocalImageRunCaption, LocalImageRunControls } from '../generate-session/LocalImageRunControls';
 import { getLocalPromptMode, withFluxImageBoxes } from '../generate-session/localImageOptions';
 import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
-import type { LocalImageRun } from '../local-images/LocalImageRun';
+import { validSamplingSteps, type LocalImageRun } from '../local-images/LocalImageRun';
 import {
     buildImageModelGenerateReferenceRunPlan,
     coerceImageModelControlValue,
@@ -319,6 +319,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
     const runDisclosure = `Up to ${maxIterations} ${imageCalls} using ${activeModel.label} and ${maxReasoningCalls} ${reasoningCalls} using ${reasoningLabel}. ${runCosts}`;
     const imageModelReferenceWarning = referenceRunPlan.referenceLimitError ?? referenceRunPlan.referenceLimitMessage;
     const localInputError = model === FLUX_3_IMAGE_KLEIN_IMAGE_MODEL ? getFluxInputError(draft) : null;
+    const invalidLocalInput = !!localInputError || (isLocalImageModel && !validSamplingSteps(draft.localOptions?.steps));
     const structuredAutopilot = isAutopilotMode && structuredPrompt;
     const usesLocalReferences = isNewLocalModel && referenceRunPlan.providerReferenceImages.length > 0;
     const localRouteCanRun = !isNewLocalModel || (usesLocalReferences
@@ -604,7 +605,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
 
                         <LocalImageRunControls
                             model={model}
-                            route={activeLocalRoute}
+                            route={activeLocalRoute ?? localImageModels?.find(({ id }) => id === model)}
                             options={draft.localOptions}
                             operation="generation"
                             disabled={loading || translatingGoal || (isNewLocalModel && !activeLocalRoute)}
@@ -720,7 +721,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                         <button className="btn-ghost" onClick={() => setShowCostDisclosure(false)}>Cancel</button>
                                         <button
                                             className="btn-amber"
-                                            disabled={translatingGoal || structuredAutopilot || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
+                                            disabled={translatingGoal || structuredAutopilot || !localRouteCanRun || invalidLocalInput || !!referenceRunPlan.referenceLimitError}
                                             onClick={() => {
                                                 setShowCostDisclosure(false);
                                                 void handleRunAutopilot();
@@ -733,7 +734,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                 className="btn-amber"
                                 onClick={() => requestAction('autopilot')}
                                 disabled={loading || saving || translatingGoal || !prompt.trim() || !goal.trim() || !imageCredential || !reasoningReady
-                                    || structuredAutopilot || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
+                                    || structuredAutopilot || !localRouteCanRun || invalidLocalInput || !!referenceRunPlan.referenceLimitError}
                                 style={{ width: '100%' }}
                             >
                                 {loading ? <Loader2 className="spin" size={20} /> : <Sparkles size={20} />}
@@ -744,7 +745,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                         <button
                             className="btn-amber"
                             onClick={() => requestAction('generate')}
-                            disabled={loading || saving || !prompt.trim() || !imageCredential || !localRouteCanRun || !!localInputError || !!referenceRunPlan.referenceLimitError}
+                            disabled={loading || saving || !prompt.trim() || !imageCredential || !localRouteCanRun || invalidLocalInput || !!referenceRunPlan.referenceLimitError}
                             style={{ width: '100%' }}
                         >
                             {loading ? <Loader2 className="spin" size={20} /> : <Sparkles size={20} />}

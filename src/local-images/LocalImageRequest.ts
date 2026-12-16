@@ -26,6 +26,9 @@ export async function prepareLocalImageRequest({
 }) {
     const requested = parseLocalImageOptions(request.local?.options ?? {});
     if (!requested) throw new Error('Review the local image settings. One or more values are invalid.');
+    if (requested.steps !== undefined && !route.features.samplingSteps) {
+        throw new Error(`${request.model.label} uses a fixed step count on this runtime. Clear Steps to use its preset.`);
+    }
     const replay = request.local?.replay;
     if (replay) requireReplayRuntime(route, replay);
 
@@ -43,8 +46,8 @@ export async function prepareLocalImageRequest({
     if (ideogram) {
         validateIdeogramOptions({ route, requested, promptMode, replay, referenceEdit, dimensions, sourceDimensions });
     } else {
-        const { steps, guidanceScale, negativePrompt, mu, std, alpha, adapter, snapback } = requested;
-        if ([steps, guidanceScale, negativePrompt, mu, std, alpha, adapter, snapback].some((value) => value !== undefined)) {
+        const { guidanceScale, negativePrompt, mu, std, alpha, adapter, snapback } = requested;
+        if ([guidanceScale, negativePrompt, mu, std, alpha, adapter, snapback].some((value) => value !== undefined)) {
             throw new Error(`${request.model.label} uses the installed runtime's sampling preset.`);
         }
         if (promptMode === 'magic') throw new Error(`${request.model.label} does not offer Ideogram Magic Prompt.`);
@@ -116,11 +119,10 @@ function validateIdeogramOptions({ route, requested, promptMode, replay, referen
             throw new Error('This Ideogram runtime requires 16-pixel alignment. Choose explicit dimensions or select the full local adapter to retain the exact source size.');
         }
     }
-    const { steps, mu, std, alpha, guidanceScale, negativePrompt } = requested;
-    if ([steps, mu, std, alpha, guidanceScale].some((value) => value !== undefined) && !route.features.advancedSampling) {
+    const { mu, std, alpha, guidanceScale, negativePrompt } = requested;
+    if ([mu, std, alpha, guidanceScale].some((value) => value !== undefined) && !route.features.advancedSampling) {
         throw new Error('Advanced sampling controls require the full local Ideogram adapter.');
     }
-    if (steps !== undefined && (!Number.isInteger(steps) || steps < 1 || steps > 100)) throw new Error('Ideogram steps must be an integer from 1 to 100.');
     if (requested.adapter) {
         const adapter = route.features.imageLora ? route.adapters.find(({ id }) => id === requested.adapter?.id) : undefined;
         if (!adapter || (requested.adapter.revision && requested.adapter.revision !== adapter.revision)) {

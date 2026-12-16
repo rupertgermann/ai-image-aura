@@ -44,6 +44,7 @@ async function editAndCheckDimensions(page: Page, testInfo: TestInfo, prompt: st
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Archive', exact: true }).click();
     const before = await readExport('before');
     await button(`Open image: ${prompt}`).click();
+    await expect(page.locator('.sidebar-grid').getByText('1536x1024', { exact: true })).toBeVisible();
     await page.getByRole('dialog', { name: 'Image details' }).getByRole('button', { name: 'Edit', exact: true }).click();
     await button('B&W').click();
     const canvas = await page.locator('.editor-stage').evaluate(stage => ({ width: stage.clientWidth, height: stage.clientHeight }));

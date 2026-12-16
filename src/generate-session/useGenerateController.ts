@@ -26,7 +26,7 @@ import {
     type CompletionNotificationPort,
 } from '../app/CompletionNotificationPort';
 import { dataURLtoFile, readImageSize } from '../utils/file';
-import { getProviderLabel, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
+import { getProviderLabel, isLocalImageModelSlug, isNewLocalImageModelSlug, LOCAL_PROVIDER, LOCAL_REASONING_MODEL, resolveImageModelConfig, type Provider, type ReasoningModelSlug } from '../utils/openaiModels';
 import { withFluxImageBoxes } from './localImageOptions';
 
 export type { GenerateResultSlot };
@@ -467,7 +467,7 @@ export function useGenerateController({
                 palette: runDraft.palette,
                 referenceImages: usedReferenceImages,
                 onPartialImage,
-                ...(isNewLocalImageModelSlug(runDraft.model) ? {
+                ...(isLocalImageModelSlug(runDraft.model) ? {
                     localOptions: withFluxImageBoxes(runDraft.localOptions, runDraft.localFluxBoxes),
                     localReplay: runDraft.localReplay,
                     nativeJob: {

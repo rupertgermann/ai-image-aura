@@ -214,7 +214,7 @@ function pngSize(base64: string) {
 test('Settings discovers local operations and prompt-only models keep references for MiniMax', async ({ context, page, baseURL }, testInfo) => {
     let kreaReady = false;
     const unexpected = await routeLocalDiscovery(context, baseURL, { kreaReady: () => kreaReady });
-    const generations: unknown[] = [];
+    const generations: { prompt: string }[] = [];
     const edits: Awaited<ReturnType<typeof readEditRequest>>[] = [];
     await context.route(`${imageOrigin}/v1/images/generations`, async (route) => {
         expect(route.request().method()).toBe('POST');
@@ -248,6 +248,7 @@ test('Settings discovers local operations and prompt-only models keep references
     await expect(model.locator(`option[value="${QWEN_IMAGE_LAYERED_IMAGE_MODEL}"]`)).toHaveCount(0);
     await expect(model.getByRole('option', { name: 'FLUX 3 Image Klein (preferred)' })).toHaveCount(1);
     await model.selectOption(MINIMAX_H3_IMAGE_MODEL);
+    await expect(page.getByText('Steps fixed at 6')).toBeVisible();
     const red = await makePng(page, { width: 96, height: 64, color: '#b02020' });
     const references = page.getByLabel('Add reference images', { exact: true });
     await references.setInputFiles([pngUpload('four-colors', fourColors), pngUpload('red', red)]);
@@ -259,12 +260,18 @@ test('Settings discovers local operations and prompt-only models keep references
         [KREA_2_TURBO_IMAGE_MODEL, 'A graphite sketch of a blue hour street'],
     ]) {
         await model.selectOption(id);
+        const steps = page.getByRole('spinbutton', { name: 'Steps', exact: true });
+        await expect(steps).toHaveValue('');
+        await expect(page.getByRole('button', { name: 'Recommended: 8' })).toBeVisible();
+        if (id === Z_IMAGE_TURBO_IMAGE_MODEL) await steps.fill('5');
         await expect(page.getByText(/uses text only\. Your selected references will be kept/)).toBeVisible();
         await expect(page.getByRole('button', { name: /^Preview reference/ })).toHaveCount(2);
         await prompt.fill(text);
         await generate.click();
         await saveResult(page);
         expect(generations.at(-1)).toMatchObject({ model: id, prompt: expect.stringContaining(text), size: '1024x1024', n: 1 });
+        const args = JSON.parse(generations.at(-1)!.prompt.split('<sd_cpp_extra_args>')[1].split('</')[0]);
+        expect(args.sample_params).toEqual(id === Z_IMAGE_TURBO_IMAGE_MODEL ? { sample_steps: 5 } : undefined);
     }
     expect(edits).toHaveLength(0);
     await model.selectOption(MINIMAX_H3_IMAGE_MODEL);
@@ -468,6 +475,12 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     await error.getByRole('button', { name: 'Close', exact: true }).click();
     const literalLayout = JSON.stringify(layout, null, 2);
     await prompt.fill(literalLayout);
+    const steps = page.getByRole('spinbutton', { name: 'Steps', exact: true });
+    await steps.fill('2.5');
+    await expect(generate).toBeDisabled();
+    await page.getByRole('button', { name: 'Recommended: 20' }).click();
+    await expect(steps).toHaveValue('20');
+    await steps.fill('8');
     await generate.click();
     await saveResult(page);
     expect(jobs).toEqual([expect.objectContaining({ prompt: literalLayout, width: 1024, height: 1024, seed: expect.any(Number) })]);
@@ -477,17 +490,18 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     const savedRun = manifest.images[0]?.actualParameters?.localRun;
     expect(savedRun).toEqual({
         ...nativeRuntime, model: MOSS_IMAGE_SFT_IMAGE_MODEL, originalPrompt: literalLayout, effectiveCaption: literalLayout,
-        options: { promptMode: 'json', width: 1024, height: 1024, seed: expect.any(Number) },
+        options: { steps: 8, promptMode: 'json', width: 1024, height: 1024, seed: expect.any(Number) },
         actual: { width: 128, height: 128, steps: 8, sampler: 'euler', guidanceScale: 1 },
     });
     expect(manifest.images).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ seed: savedRun?.options.seed });
+    expect(jobs[0]).toMatchObject({ seed: savedRun?.options.seed, sample_params: { sample_steps: 8 } });
     expect(lineage.steps).toEqual([expect.objectContaining({
         metadata: expect.objectContaining({ actualParameters: expect.objectContaining({ localRun: savedRun }) }),
     })]);
     await page.getByRole('button', { name: /^Open image:/ }).click();
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
     await expect(prompt).toHaveValue(literalLayout);
+    await expect(steps).toHaveValue('8');
     await generate.click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();
     expect(jobs).toEqual([jobs[0], jobs[0]]);
@@ -516,6 +530,7 @@ test('FLUX uses local captioning, reconciles box coordinates and enforces the te
     await page.getByRole('button', { name: 'Save local reasoning', exact: true }).click();
     await openView(page, 'Generate');
     await page.getByLabel('Image model', { exact: true }).selectOption(FLUX_3_IMAGE_KLEIN_IMAGE_MODEL);
+    await page.getByRole('button', { name: 'Recommended: 16' }).click();
     const ordered = await Promise.all(Array.from({ length: 10 }, (_, index) =>
         makePng(page, { width: 64 + index, height: 64, color: '#0030a0' })));
     const references = page.getByLabel('Add reference images', { exact: true });
@@ -550,7 +565,7 @@ test('FLUX uses local captioning, reconciles box coordinates and enforces the te
         ],
     });
     expect(visionRequests[1]).toMatchObject({ model: visionModel, response_format: { type: 'json_schema' } });
-    expect(jobs).toEqual([expect.objectContaining({ prompt: effectiveCaption, ref_images: ordered.map(pngUrl), seed: expect.any(Number) })]);
+    expect(jobs).toEqual([expect.objectContaining({ prompt: effectiveCaption, ref_images: ordered.map(pngUrl), sample_params: { sample_steps: 16 }, seed: expect.any(Number) })]);
     await openView(page, 'Archive');
     await page.getByRole('button', { name: `Open image: ${prompt}`, exact: true }).click();
     await imageDetails(page).locator('.lineage-entry').filter({ hasText: 'Autopilot Iteration' })
@@ -581,6 +596,13 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     await expect(promptMode).toHaveValue('plain');
     await expect(promptMode.getByRole('option', { name: 'Magic Prompt' })).toHaveCount(0);
     await expect(page.getByLabel('Image LoRA', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Steps fixed at 12')).toBeVisible();
+
+    const updatedNative = { ...ideogramNative, features: { samplingSteps: true } };
+    runtime = updatedNative;
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Recommended: 12' })).toBeEnabled();
+    await expect(page.getByText('Advanced sampling', { exact: true })).toHaveCount(0);
 
     runtime = ideogramFull;
     await page.reload();
@@ -668,6 +690,9 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     });
     expect(await Promise.all(image.references.map(({ fileName }) => readZipFile(zip, fileName).async('base64')))).toEqual([portrait, fourColors]);
     await page.getByRole('button', { name: /^Open image:/ }).click();
+    const summary = imageDetails(page).locator('.sidebar-grid');
+    await expect(summary.getByText('4:3', { exact: true })).toBeVisible();
+    await expect(summary.getByText('1000 × 750', { exact: true })).toBeVisible();
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
     await page.getByRole('dialog', { name: 'Replace unsaved results?' }).getByRole('button', { name: 'Continue' }).click();
     const generate = page.getByRole('button', { name: 'Generate image', exact: true });
@@ -786,12 +811,16 @@ test('Qwen decomposition rejects incomplete jobs and preserves movable RGBA laye
         ref_images: [pngUrl(source)],
     });
     responseImages = [reconstruction, red, blue];
+    expect(jobs[0]).not.toHaveProperty('sample_params.sample_steps');
+    await page.getByRole('button', { name: 'Recommended: 6' }).click();
+    await page.getByRole('spinbutton', { name: 'Steps', exact: true }).fill('4');
     await decompose.click();
     const expectDecomposition = async () => {
         await expect(layers).toHaveText(['Decomposed layer 2', 'Decomposed layer 1', 'Base']);
         await expect(page.getByRole('button', { name: 'Show Base', exact: true })).toBeVisible();
     };
     await expectDecomposition();
+    expect(jobs[1]).toMatchObject({ sample_params: { sample_steps: 4, flow_shift: 1, guidance: { txt_cfg: 2.5 } } });
     await undo.click();
     await expect(layers).toHaveText(['Base']);
     await expect(page.getByRole('button', { name: 'Hide Base', exact: true })).toBeVisible();
@@ -842,7 +871,7 @@ test('Qwen decomposition rejects incomplete jobs and preserves movable RGBA laye
     expect(pixels).toEqual([[176, 32, 32, 255], [0, 0, 0, 0], [0, 64, 223, 255]]);
     await imageDetails(page).getByRole('button', { name: 'Edit', exact: true }).click();
     await expectDecomposition();
-    expect(jobs).toEqual([jobs[0], jobs[0]]);
+    expect(jobs).toHaveLength(2);
     expect(unexpected).toEqual([]);
     await attachRequests(testInfo, { jobs, pixels });
     await page.screenshot({ path: testInfo.outputPath('reopened-decomposition.png') });

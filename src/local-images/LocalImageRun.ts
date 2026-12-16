@@ -142,6 +142,10 @@ export function parseLocalImageActualParameters(value: unknown): LocalImageActua
     return actual;
 }
 
+export function validSamplingSteps(steps?: number) {
+    return steps === undefined || (Number.isInteger(steps) && steps >= 1 && steps <= 100);
+}
+
 export function isSeed(value: unknown): value is number {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }

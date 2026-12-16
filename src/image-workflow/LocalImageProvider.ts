@@ -5,6 +5,7 @@ import { fileToDataURL } from '../utils/file';
 import {
     IDEOGRAM_4_6_DEV_IMAGE_MODEL,
     IMAGE_MODEL_REGISTRY,
+    isLocalImageModelSlug,
     isNewLocalImageModelSlug,
     type NewLocalImageModelSlug,
 } from '../utils/openaiModels';
@@ -18,7 +19,7 @@ import {
 import { decomposeLocalImage, readLocalImageError, runNativeImageJob } from '../local-images/LocalNativeJobs';
 import { readNativeImageParameters } from '../local-images/LocalImagePng';
 import { prepareLocalImageRequest, requireReplayRuntime } from '../local-images/LocalImageRequest';
-import { isSeed, parseLocalImageActualParameters, readStringList, type LocalImageReplay, type LocalImageRun } from '../local-images/LocalImageRun';
+import { isSeed, validSamplingSteps, parseLocalImageActualParameters, readStringList, type LocalImageReplay, type LocalImageRun } from '../local-images/LocalImageRun';
 import { IMAGE_MODEL_CONTROL_FACTS } from '../image-models/ImageModelControls';
 
 export { discoverLocalImageModel, discoverLocalImageModels, testLocalServerConnection, type LocalImageModelRoute, type LocalServerConnectionResult } from '../local-images/LocalImageCapabilities';
@@ -27,6 +28,7 @@ const EXTRA_ARGS_TAG = 'sd_cpp_extra_args';
 
 export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): ImageProvider {
     async function requestImages(request: ImageProviderRequest, edit: boolean): Promise<ImageProviderResponse[]> {
+        if (!validSamplingSteps(request.local?.options?.steps)) throw new Error('Choose a whole number of steps from 1 to 100.');
         const { slug } = request.model;
         return isNewLocalImageModelSlug(slug) ? requestNewImages(request, slug, edit) : requestLegacyImages(request, edit);
     }
@@ -37,7 +39,10 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
         const images = (request.referenceImages ?? []).slice(0, 10);
         const referenceEdit = edit || images.length > 0;
         const mask = edit ? request.maskImage : null;
-        const prompt = referenceEdit && !mask ? addNativeArguments(request.prompt, { init_image: null }) : request.prompt;
+        const steps = request.local?.options?.steps;
+        const prompt = (referenceEdit && !mask) || steps !== undefined
+            ? addNativeArguments(request.prompt, { ...(referenceEdit && !mask ? { init_image: null } : {}), ...nativeSteps(steps) })
+            : request.prompt;
         let maskPng: Blob | undefined;
         if (mask) {
             const [source] = images;
@@ -57,7 +62,19 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             maskPng,
         });
         const data = await fetchOpenAiImages(url, init, serverUrl, redirect ? { redirect } : {}, Boolean(mask));
-        const results = data.map(readOpenAiImage);
+        const model = request.model.slug;
+        const results = data.map((item): ImageProviderResponse => {
+            const image = readOpenAiImage(item);
+            if (steps === undefined || !image.b64_json || !isLocalImageModelSlug(model)) return image;
+            const { actual } = readNativeImageParameters(image.b64_json, isRecord(item) && typeof item.generation_info === 'string' ? item.generation_info : undefined);
+            return {
+                ...image,
+                localRun: {
+                    model, runtime: 'sdcpp', originalPrompt: request.local?.originalPrompt ?? request.prompt,
+                    effectiveCaption: request.prompt, options: { steps }, actual,
+                },
+            };
+        });
         if (mask && !results[0]?.b64_json) throw new Error('The local image server returned no image for the painted mask edit.');
         return results;
     }
@@ -125,6 +142,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
                 body: {
                     prompt: prepared.caption,
                     ...prepared.dimensions,
+                    ...nativeSteps(prepared.options.steps),
                     seed,
                     batch_count: n,
                     output_format: 'png',
@@ -137,7 +155,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             const url = `${serverUrl}${referenceEdit ? request.model.endpoints.edit : request.model.endpoints.generate}`;
             data = await fetchOpenAiImages(url, buildOpenAiRequest({
                 model: request.model.apiModel,
-                prompt: addNativeArguments(prepared.caption, { seed }),
+                prompt: addNativeArguments(prepared.caption, { seed, ...nativeSteps(prepared.options.steps) }),
                 n,
                 size: prepared.size,
                 images,
@@ -167,6 +185,10 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
         },
         decompose: (input) => decomposeLocalImage(input, fetchImpl),
     };
+}
+
+function nativeSteps(steps?: number) {
+    return steps === undefined ? {} : { sample_params: { sample_steps: steps } };
 }
 
 function addNativeArguments(prompt: string, args: object) {

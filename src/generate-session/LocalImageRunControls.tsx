@@ -1,6 +1,11 @@
+import { useId } from 'react';
 import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
-import type { LocalImageOptions, LocalImageRun } from '../local-images/LocalImageRun';
-import { FLUX_3_IMAGE_KLEIN_IMAGE_MODEL, IDEOGRAM_4_6_DEV_IMAGE_MODEL, MOSS_IMAGE_SFT_IMAGE_MODEL, type ImageModelSlug } from '../utils/openaiModels';
+import { validSamplingSteps, type LocalImageOptions, type LocalImageRun } from '../local-images/LocalImageRun';
+import {
+    FLUX_3_IMAGE_KLEIN_IMAGE_MODEL, IDEOGRAM_4_6_DEV_IMAGE_MODEL, MINIMAX_H3_IMAGE_MODEL,
+    MOSS_IMAGE_SFT_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, isLocalImageModelSlug,
+    type ImageModelSlug, type LocalImageModelSlug,
+} from '../utils/openaiModels';
 import { getLocalPromptMode } from './localImageOptions';
 
 interface LocalImageRunControlsProps {
@@ -18,7 +23,67 @@ interface LocalImageRunControlsProps {
 
 const EXAMPLE_FLUX_BOXES = '[{"id":"bicycle","desc":"red bicycle","bbox":[0.2,0.5,0.9,0.95]}]';
 
-export function LocalImageRunControls({
+// Match the checkpoint presets in scripts/local-image-server.sh, independently of STEPS overrides.
+const recommendedSteps = {
+    'flux-2-klein-4b': 4,
+    'z-image-turbo': 8,
+    'krea-2-turbo': 8,
+    'moss-image-sft': 20,
+    'flux-3-image-klein': 16,
+    'minimax-h3-image': 6,
+    'ideogram-4.6-dev': 12,
+    'qwen-image-layered': 6,
+} satisfies Record<Exclude<LocalImageModelSlug, typeof QWEN_IMAGE_2_1_IMAGE_MODEL>, number>;
+
+function getRecommendedSteps(model: LocalImageModelSlug, route?: LocalImageModelRoute) {
+    if (model !== QWEN_IMAGE_2_1_IMAGE_MODEL) return recommendedSteps[model];
+    const checkpoint = route?.weightRevision?.split('@')[0];
+    if (checkpoint && /turbo/i.test(checkpoint)) return 4;
+    if (checkpoint && /qwen[_-]?image[_-]?2\.?1/i.test(checkpoint)) return 20;
+}
+
+export function LocalStepsField({ model, route, value, disabled, onChange }: {
+    model: LocalImageModelSlug;
+    route?: LocalImageModelRoute;
+    value?: number;
+    disabled?: boolean;
+    onChange: (steps?: number) => void;
+}) {
+    const id = useId();
+    const recommended = getRecommendedSteps(model, route);
+    const fixed = model === MINIMAX_H3_IMAGE_MODEL || route?.features.samplingSteps === false;
+    if (fixed) return <div className="prompt-header">
+        <span className="section-label">Steps fixed at {recommended}</span>
+        {value !== undefined && <button type="button" className="inline-link section-label" disabled={disabled}
+            onClick={() => onChange(undefined)}>Clear saved override ({value})</button>}
+    </div>;
+
+    return <div className="option-group">
+        <div className="prompt-header">
+            <label htmlFor={id}>Steps</label>
+            {recommended ? <button type="button" className="inline-link section-label" disabled={disabled}
+                onClick={() => onChange(recommended)}>
+                Recommended: {recommended}
+            </button> : <span className="section-label">Recommended: 4 Turbo · 20 Base</span>}
+        </div>
+        <input id={id} type="number" min={1} max={100} step={1} disabled={disabled}
+            value={value ?? ''} placeholder="Server default" aria-invalid={!validSamplingSteps(value)}
+            onChange={(event) => onChange(event.target.value === '' ? undefined : event.target.valueAsNumber)} />
+        {!validSamplingSteps(value) && <p className="error-message mini" role="alert">Choose a whole number of steps from 1 to 100.</p>}
+    </div>;
+}
+
+export function LocalImageRunControls(props: LocalImageRunControlsProps) {
+    const { model, route, disabled, options, onChange } = props;
+    if (!isLocalImageModelSlug(model)) return null;
+    return <>
+        <LocalStepsField model={model} route={route} disabled={disabled} value={options?.steps}
+            onChange={(steps) => onChange({ ...options, steps })} />
+        <ModelSpecificControls {...props} />
+    </>;
+}
+
+function ModelSpecificControls({
     model,
     route,
     operation,
@@ -109,7 +174,6 @@ export function LocalImageRunControls({
             {features?.advancedSampling && <details className="style-options">
                 <summary>Advanced sampling</summary>
                 <div className="image-model-options-grid">
-                    <NumberField label="Steps" value={options.steps} placeholder="12" min={1} disabled={disabled} onChange={(steps) => set({ steps })} />
                     {selectedAdapter?.captionDropout && <NumberField label="Guidance scale" value={options.guidanceScale} placeholder="1" min={1} step="any" disabled={disabled} onChange={(guidanceScale) => set({ guidanceScale })} />}
                     <NumberField label="Mu" value={options.mu} placeholder="1.25" step="any" disabled={disabled} onChange={(mu) => set({ mu })} />
                     <NumberField label="Std" value={options.std} placeholder="2.25" min={0} step="any" disabled={disabled} onChange={(std) => set({ std })} />

@@ -33,8 +33,8 @@ import { useLocalStorage } from '../hooks/useLocalStorage';
 import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
 import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
-import type { LocalImageOptions } from '../local-images/LocalImageRun';
-import { LocalImageRunCaption, LocalImageRunControls } from '../generate-session/LocalImageRunControls';
+import { validSamplingSteps, type LocalImageOptions } from '../local-images/LocalImageRun';
+import { LocalImageRunCaption, LocalImageRunControls, LocalStepsField } from '../generate-session/LocalImageRunControls';
 
 const FILTER_OPTIONS = {
     'none': 'Normal',
@@ -98,6 +98,7 @@ const EditorView: React.FC<EditorViewProps> = ({
     const [decompositionOpen, setDecompositionOpen] = useState(false);
     const [decompositionTarget, setDecompositionTarget] = useState<DecompositionTarget>('composition');
     const [layerCount, setLayerCount] = useState<number>(3);
+    const [layerSteps, setLayerSteps] = useState<number>();
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const maskTargetKeyRef = useRef<string | null>(null);
     const maskOperationRef = useRef(0);
@@ -751,7 +752,9 @@ const EditorView: React.FC<EditorViewProps> = ({
                                     {QWEN_LAYER_COUNTS.map((count) => <option key={count} value={count}>{count}</option>)}
                                 </select>
                             </label>
-                            <p className="field-relationship-note">640 resolution bucket</p>
+                            <LocalStepsField model={QWEN_IMAGE_LAYERED_IMAGE_MODEL} value={layerSteps}
+                                disabled={aiLoading || decomposing} onChange={setLayerSteps} />
+                            <p className="field-relationship-note">320 resolution bucket</p>
                             {!decompositionPlan && <p className="field-relationship-note">
                                 {decompositionTarget === 'selected' ? 'Select one visible raster layer.' : 'Show at least one layer to decompose the composition.'}
                             </p>}
@@ -760,9 +763,9 @@ const EditorView: React.FC<EditorViewProps> = ({
                             <button
                                 className="btn-amber"
                                 type="button"
-                                disabled={!localCredential || !decompositionPlan || !layeredRoute?.features.layerDecomposition || layeredRoute.ready === false || !isCanvasReady || importing || aiLoading}
+                                disabled={!validSamplingSteps(layerSteps) || !localCredential || !decompositionPlan || !layeredRoute?.features.layerDecomposition || layeredRoute.ready === false || !isCanvasReady || importing || aiLoading}
                                 onClick={() => {
-                                    if (localCredential && decompositionPlan) void decompose(localCredential, decompositionPlan, layerCount);
+                                    if (localCredential && decompositionPlan) void decompose(localCredential, decompositionPlan, layerCount, layerSteps);
                                 }}
                             >
                                 {decomposing ? <Loader2 className="spin" size={16} /> : <Layers size={16} />}
@@ -795,10 +798,11 @@ const EditorView: React.FC<EditorViewProps> = ({
                                 style={{ minHeight: '100px', resize: 'vertical' }}
                                 disabled={aiLoading || !imageCredential || !isCanvasReady}
                             />
-                            {activeLocalRoute && <LocalImageRunControls
+                            {activeModel.provider === LOCAL_PROVIDER && activeModel.capabilities.edits && <LocalImageRunControls
                                 model={aiEditModel}
                                 operation="edit"
-                                route={activeLocalRoute}
+                                route={activeLocalRoute ?? localImageModels?.find(({ id }) => id === aiEditModel)}
+                                disabled={aiLoading || (isNewLocalModel && !activeLocalRoute)}
                                 options={localOptions}
                                 sourceDimensions={targetBounds}
                                 fluxBoxesText={fluxBoxesText}
@@ -842,7 +846,7 @@ const EditorView: React.FC<EditorViewProps> = ({
                                 className="btn-amber"
                                 onClick={() => { void handleAiEdit(); }}
                                 disabled={importing || aiLoading || waitingForReplayMask || unsupportedPaintedMask || localTargetUnavailable
-                                    || !canRunTransform || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
+                                    || !canRunTransform || !validSamplingSteps(localOptions?.steps) || !aiPrompt.trim() || !imageCredential || !isCanvasReady}
                                 style={{ width: '100%' }}
                             >
                                 {aiLoading && !decomposing ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}

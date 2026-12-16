@@ -294,6 +294,12 @@ def check_native(cache):
             assert edits(port, INSTRUCTION, refs, {"promptMode": "magic"})[0] == 400
             assert edits(port, INSTRUCTION, [refs[0], png((512, 768), BLOCKED)], {"promptMode": "json"})[0] == 422
             assert len(seen) == 1
+            assert caps["features"]["samplingSteps"] and not caps["features"]["advancedSampling"]
+            for invalid in ({"steps": 0}, {"steps": 101}, {"steps": 1.5}, {"steps": 8, "mu": 2}):
+                assert edits(port, INSTRUCTION, refs, {"promptMode": "json", **invalid})[0] == 400
+            status, response, _ = edits(port, INSTRUCTION, refs, {"promptMode": "json", "steps": 8})
+            assert status == 200 and response["data"][0]["aura_metadata"]["steps"] == 8
+            assert len(seen) == 2 and seen[1]["sample_params"]["sample_steps"] == 8
     yield "Authenticated native job, exact caption and reference order"
 
     screening.missing_reason = "Offline screening is unavailable."

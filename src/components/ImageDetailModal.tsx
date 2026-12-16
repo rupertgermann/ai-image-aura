@@ -11,12 +11,13 @@ import { loadLineageTimeline, type LineageTimelineData } from '../lineage/loadLi
 import { isEditorReplayable, isGenerateReplayable } from '../lineage/replayLineageStep';
 import { useArchiveImage } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import { NANO_BANANA_PRO_IMAGE_MODEL, OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, FLUX_2_KLEIN_4B_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, assertNever, isNewLocalImageModelSlug, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
+import { OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
 import ActualParametersPanel from './ActualParametersPanel';
 import CostSummaryPanel from './CostSummaryPanel';
 import { LocalImageRunCaption } from '../generate-session/LocalImageRunControls';
 import {
     buildActualParameterDetails,
+    getActualImageSize,
     getRequestedArchiveParameters,
 } from '../generate-session/actualParameters';
 
@@ -51,7 +52,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     const dateStr = new Date(image.timestamp).toLocaleString();
     const imageModel = isStoredImageModelSlug(image.model) ? image.model : OPENAI_IMAGE_MODEL;
     const modelLabel = getImageModelLabel(imageModel);
-    const requestedParameters = getImageDetailRequestedParameters(imageModel, image);
+    const summaryParameters = getImageDetailSummary(imageModel, image);
     const actualParameterDetails = buildActualParameterDetails({
         actualParameters: image.actualParameters,
         requestedParameters: getRequestedArchiveParameters(image),
@@ -192,7 +193,7 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
                                 <label><Sparkles size={12} /> MODEL</label>
                                 <span>{modelLabel}</span>
                             </div>
-                            {requestedParameters.map(({ label, value, badge, Icon }) => (
+                            {summaryParameters.map(({ label, value, badge, Icon }) => (
                                 <div className="info-cell" key={label}>
                                     <label><Icon size={12} /> {label}</label>
                                     <span className={badge ? 'status-badge' : undefined}>{value}</span>
@@ -335,36 +336,34 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     );
 };
 
-export function getImageDetailRequestedParameters(storedModel: StoredImageModelSlug, image: ArchiveImage) {
+function getImageDetailSummary(storedModel: StoredImageModelSlug, image: ArchiveImage) {
     const model = sanitizeImageModel(storedModel);
-    if (isNewLocalImageModelSlug(model)) {
+    const size = getActualImageSize(image.actualParameters);
+    const pixels = size?.match(/^(\d+)x(\d+)$/);
+    const width = pixels ? Number(pixels[1]) : image.width;
+    const height = pixels ? Number(pixels[2]) : image.height;
+    const hasDimensions = width && height && width > 0 && height > 0 && Number.isSafeInteger(width) && Number.isSafeInteger(height);
+    const background = { label: 'BACKGROUND', value: image.background, badge: false, Icon: Layout };
+    if (model === OPENAI_IMAGE_MODEL || model === OPENAI_SUNBURST_IMAGE_MODEL) {
         return [
-            { label: 'ASPECT', value: image.aspectRatio, badge: false, Icon: Layout },
-            { label: 'RESOLUTION', value: image.quality, badge: true, Icon: Layers },
+            { label: 'QUALITY', value: image.actualParameters?.quality ?? image.quality, badge: true, Icon: Layers },
+            { label: 'SIZE', value: hasDimensions ? `${width}x${height}` : size ?? image.aspectRatio, badge: false, Icon: Layout },
+            background,
         ];
     }
-    switch (model) {
-        case OPENAI_SUNBURST_IMAGE_MODEL:
-        case OPENAI_IMAGE_MODEL:
-            return [
-                { label: 'QUALITY', value: image.quality, badge: true, Icon: Layers },
-                { label: 'SIZE', value: image.aspectRatio, badge: false, Icon: Layout },
-                { label: 'BACKGROUND', value: image.background, badge: false, Icon: Layout },
-            ];
-        case NANO_BANANA_PRO_IMAGE_MODEL:
-        case FLUX_2_KLEIN_4B_IMAGE_MODEL:
-            return [
-                { label: 'ASPECT', value: image.aspectRatio, badge: false, Icon: Layout },
-                { label: 'RESOLUTION', value: image.quality, badge: true, Icon: Layers },
-            ];
-        case QWEN_IMAGE_2_1_IMAGE_MODEL:
-            return [
-                { label: 'ASPECT', value: image.aspectRatio, badge: false, Icon: Layout },
-                { label: 'RESOLUTION', value: image.quality, badge: true, Icon: Layers },
-                { label: 'BACKGROUND', value: image.background, badge: false, Icon: Layout },
-            ];
-        default: return assertNever(model);
-    }
+
+    return [
+        { label: 'ASPECT', value: hasDimensions ? aspectRatio(width, height) : image.aspectRatio, badge: false, Icon: Layout },
+        { label: 'RESOLUTION', value: hasDimensions ? `${width} × ${height}` : image.quality, badge: true, Icon: Layers },
+        ...(model === QWEN_IMAGE_2_1_IMAGE_MODEL ? [background] : []),
+    ];
+}
+
+function aspectRatio(width: number, height: number) {
+    let a = width;
+    let b = height;
+    while (b) [a, b] = [b, a % b];
+    return `${width / a}:${height / a}`;
 }
 
 export function resolveImageDetailCostLedger(

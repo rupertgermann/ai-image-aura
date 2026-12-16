@@ -30,10 +30,11 @@ import {
     FLUX_2_KLEIN_4B_IMAGE_MODEL,
     assertNever,
     isStoredImageModelSlug,
+    isLocalImageModelSlug,
     isNewLocalImageModelSlug,
     sanitizeImageModel,
     type ImageModelSlug,
-    type NewLocalImageModelSlug,
+    type LocalImageModelSlug,
     type StoredImageModelSlug,
 } from '../utils/openaiModels';
 
@@ -518,13 +519,16 @@ export const sanitizeGenerateDraft = (draft: DraftLike): GenerateDraft => {
         nanoBananaPro: sanitizeImageModelControls(NANO_BANANA_PRO_IMAGE_MODEL, draft.nanoBananaPro, legacyNanoBananaProControls),
         qwenImage2_1: sanitizeImageModelControls(QWEN_IMAGE_2_1_IMAGE_MODEL, draft.qwenImage2_1),
         flux2Klein4b: sanitizeImageModelControls(FLUX_2_KLEIN_4B_IMAGE_MODEL, draft.flux2Klein4b),
-        ...(isNewLocalImageModelSlug(model) ? sanitizeLocalDraft(model, draft) : {}),
+        ...(isLocalImageModelSlug(model) ? sanitizeLocalDraft(model, draft) : {}),
         isSaved: typeof draft.isSaved === 'boolean' ? draft.isSaved : DEFAULT_GENERATE_DRAFT.isSaved,
     };
 };
 
-function sanitizeLocalDraft(model: NewLocalImageModelSlug, draft: DraftLike) {
+function sanitizeLocalDraft(model: LocalImageModelSlug, draft: DraftLike) {
     const localOptions = parseLocalImageOptions(draft.localOptions);
+    if (!isNewLocalImageModelSlug(model)) {
+        return localOptions?.steps === undefined ? {} : { localOptions: { steps: localOptions.steps } };
+    }
     const localReplay = parseLocalImageReplay(draft.localReplay);
     return {
         localImage: sanitizeImageModelControls(model, draft.localImage),
