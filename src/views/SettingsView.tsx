@@ -405,16 +405,16 @@ function LocalImageModelCapabilities({ url, models }: { url: string; models: rea
             </option>)}
         </select>
         {state.status === 'checking' && <p role="status">Checking model runtime…</p>}
-        {route && <div>
-            <p><code>{route.id}</code> · {route.runtime}{route.runtimeRevision ? ` (${route.runtimeRevision})` : ''} · {route.routing}</p>
-            <p>{route.ready === true ? 'Weights ready' : route.ready === false ? 'Runtime unavailable' : 'Weight readiness unverified'}
-                {route.weightRevision ? <> · <code>{route.weightRevision}</code></> : null}
-            </p>
-            {route.ready !== false && !!operations?.length && <p>{operations.join(' · ')}</p>}
-            {route.ready === false && <p className="error-message mini" role="alert">
-                {route.reason ?? 'Check the model weights and restart the local image server.'}
-            </p>}
-        </div>}
+        {route && <pre className="local-model-output">
+            <code>{route.id} · {route.runtime}{route.runtimeRevision ? ` (${route.runtimeRevision})` : ''} · {route.routing}</code>
+            <code>{route.ready === true ? 'Weights ready' : route.ready === false ? 'Runtime unavailable' : 'Weight readiness unverified'}
+                {route.weightRevision && `\n${route.weightRevision.replaceAll(',', ',\n')}`}
+            </code>
+            {route.ready !== false && !!operations?.length && <code>{operations.join(' · ')}</code>}
+        </pre>}
+        {route?.ready === false && <p className="error-message mini" role="alert">
+            {route.reason ?? 'Check the model weights and restart the local image server.'}
+        </p>}
         {state.status === 'error' && <p className="error-message mini" role="alert">{state.message}</p>}
     </div>;
 }

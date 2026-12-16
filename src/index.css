@@ -2280,16 +2280,27 @@ textarea.aura-input {
 
 .local-model-download :is(summary, a) { color: var(--color-charcoal); }
 .local-model-download p { margin-top: 8px; }
-.local-model-download > code {
-    display: block;
-    margin-top: 8px;
+.local-model-download > code,
+.local-model-output {
     padding: 8px 12px;
     background: var(--color-canvas);
     color: var(--color-charcoal);
     font-size: 13px;
     overflow-wrap: anywhere;
+}
+
+.local-model-download > code {
+    display: block;
+    margin-top: 8px;
     user-select: all;
 }
+
+.local-model-output {
+    white-space: pre-wrap;
+    line-height: 1.5;
+}
+
+.local-model-output > code { display: block; }
 
 .mobile-about { display: none; }
 
