@@ -3,6 +3,9 @@ import JSZip from 'jszip';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { QWEN_IMAGE_2_1_IMAGE_MODEL } from '../src/utils/openaiModels';
 
+// Repaint at the same canvas coordinates in both profiles, after the dialog is stationary.
+test.use({ reducedMotion: 'reduce' });
+
 async function restoreZip(page: Page, bytes: Buffer) {
     return page.evaluate(async (data) => {
         const archivePath = '/src/archive/ArchiveStore.ts';

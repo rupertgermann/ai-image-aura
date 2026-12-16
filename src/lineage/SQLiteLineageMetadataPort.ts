@@ -1,4 +1,4 @@
-import { SQLocal } from 'sqlocal';
+import { ArchiveDatabase } from '../db/ArchiveDatabase';
 import type { LineageStep } from './types';
 
 type LineageStepRow = Omit<LineageStep, 'metadata'> & {
@@ -6,40 +6,14 @@ type LineageStepRow = Omit<LineageStep, 'metadata'> & {
 };
 
 export class SQLiteLineageMetadataPort {
-    private readonly sql: SQLocal;
-    private initialized = false;
+    private readonly db: ArchiveDatabase;
 
-    constructor(databaseName: string = 'aura_database.sqlite3') {
-        this.sql = new SQLocal(databaseName);
+    constructor(db = new ArchiveDatabase()) {
+        this.db = db;
     }
 
-    async init(): Promise<void> {
-        if (this.initialized) {
-            return;
-        }
-
-        await this.sql.sql`
-            CREATE TABLE IF NOT EXISTS lineage_steps (
-                id TEXT PRIMARY KEY,
-                archiveImageId TEXT NOT NULL,
-                parentStepId TEXT,
-                stepType TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
-                metadata TEXT
-            );
-        `;
-
-        await this.sql.sql`
-            CREATE INDEX IF NOT EXISTS idx_lineage_steps_archive_image_id
-            ON lineage_steps (archiveImageId, timestamp);
-        `;
-
-        await this.sql.sql`
-            CREATE INDEX IF NOT EXISTS idx_lineage_steps_parent_step_id
-            ON lineage_steps (parentStepId);
-        `;
-
-        this.initialized = true;
+    async init() {
+        await this.db.init();
     }
 
     async save(step: LineageStep): Promise<void> {
@@ -51,8 +25,7 @@ export class SQLiteLineageMetadataPort {
     }
 
     private async write(step: LineageStep, conflict: 'REPLACE' | 'IGNORE'): Promise<boolean> {
-        await this.init();
-        const rows = await this.sql.sql(
+        const rows = await this.db.write(
             `INSERT OR ${conflict} INTO lineage_steps (id, archiveImageId, parentStepId, stepType, timestamp, metadata)
              VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
             step.id, step.archiveImageId, step.parentStepId, step.stepType, step.timestamp, JSON.stringify(step.metadata),
@@ -61,18 +34,14 @@ export class SQLiteLineageMetadataPort {
     }
 
     async getById(id: string): Promise<LineageStep | null> {
-        await this.init();
-
-        const result = await this.sql.sql`SELECT * FROM lineage_steps WHERE id = ${id}`;
+        const result = await this.db.sql`SELECT * FROM lineage_steps WHERE id = ${id}`;
         const row = (result as LineageStepRow[])[0];
 
         return row ? hydrateLineageStep(row) : null;
     }
 
     async getByArchiveImageId(archiveImageId: string): Promise<LineageStep[]> {
-        await this.init();
-
-        const result = await this.sql.sql`
+        const result = await this.db.sql`
             SELECT *
             FROM lineage_steps
             WHERE archiveImageId = ${archiveImageId}
@@ -83,9 +52,7 @@ export class SQLiteLineageMetadataPort {
     }
 
     async getChildren(parentStepId: string): Promise<LineageStep[]> {
-        await this.init();
-
-        const result = await this.sql.sql`
+        const result = await this.db.sql`
             SELECT *
             FROM lineage_steps
             WHERE parentStepId = ${parentStepId}

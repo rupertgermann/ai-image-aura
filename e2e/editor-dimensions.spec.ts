@@ -85,6 +85,10 @@ test('recovery without metadata preserves the landscape through a B&W overwrite'
     await page.evaluate(async (png) => {
         const path = '/src/services/StorageService.ts';
         const { storage }: typeof import('../src/services/StorageService') = await import(path);
+        // A single orphan in a healthy archive is recoverable. A missing database is a separate failure.
+        const dbPath = '/src/db/AuraPersistence.ts';
+        const { initializeAuraPersistence }: typeof import('../src/db/AuraPersistence') = await import(dbPath);
+        await initializeAuraPersistence();
         await storage.save('img_landscape', png);
     }, await landscapePng(page));
     await page.reload();

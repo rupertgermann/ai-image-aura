@@ -1,18 +1,11 @@
 import { SQLiteArchiveMetadataPort } from '../archive/SQLiteArchiveMetadataPort';
 import { SQLiteLineageMetadataPort } from '../lineage/SQLiteLineageMetadataPort';
+import { ArchiveDatabase } from './ArchiveDatabase';
 
-export const archiveMetadataPort = new SQLiteArchiveMetadataPort();
-export const lineageMetadataPort = new SQLiteLineageMetadataPort();
+export const archiveDatabase = new ArchiveDatabase();
+export const archiveMetadataPort = new SQLiteArchiveMetadataPort(archiveDatabase);
+export const lineageMetadataPort = new SQLiteLineageMetadataPort(archiveDatabase);
 
-let initializationPromise: Promise<void> | null = null;
-
-export function initializeAuraPersistence(): Promise<void> {
-    if (!initializationPromise) {
-        initializationPromise = Promise.all([
-            archiveMetadataPort.init(),
-            lineageMetadataPort.init(),
-        ]).then(() => undefined);
-    }
-
-    return initializationPromise;
+export async function initializeAuraPersistence() {
+    await archiveDatabase.init();
 }

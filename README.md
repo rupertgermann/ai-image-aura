@@ -352,6 +352,14 @@ The application is designed as a local-first web app.
 - Archive ZIP bundles contain image files, reference files, layer asset files, `archive-manifest.json`, and `lineage-manifest.json`
 - Archive import, export, delete, copy, and metadata recovery flows share the same archive manifest and asset ownership language
 
+### Protecting a local archive
+
+Use a regular browser profile for long runs. In Archive, select the images you want to keep and choose **Download as ZIP** regularly. Store these backups outside the browser. Closing a private session or clearing site data can remove all local files.
+
+AURA checks the SQLite file and both tables before writes and every three minutes while open. It also checks database integrity at startup. A missing file, missing tables or a damaged database can trigger **Archive paused**. Save unsaved results separately, then choose **Download recovery ZIP**. This read-only download collects accessible local image, reference and layer files from IndexedDB. SVG sources use the extension `.svg.txt`. It cannot replace a full archive backup with prompts, editable layouts and history.
+
+Leave site data intact. Try reloading after saving the files. If the warning persists, keep the affected profile for recovery and use a separate regular browser profile for new work. A suspended tab may miss checks, and no browser-side check can prevent storage eviction.
+
 The browser app needs no AURA backend. The optional local server launcher and Ideogram adapter run separately.
 
 ## Provider Integration
@@ -385,6 +393,12 @@ npm run test:e2e
 The [Chromium suite](e2e/) covers generation, session restoration, Autopilot, local model discovery and controls, Editor layers and masks, Archive transfer and recovery, lineage replay, provider failures, Settings and appearance. The save-and-reload case generates a known fixture, saves it, reloads and verifies pixels, prompt and model. The default suite mocks provider traffic and exercises SQLocal, OPFS and IndexedDB in a fresh browser context.
 
 Live checks are opt-in. The [local model test](e2e/local-image-models.spec.ts) uses `AURA_E2E_Z_IMAGE_URL` and `AURA_E2E_LOCAL_VISION_URL`. [Live mask tests](e2e/editor-live-mask.spec.ts) use `AURA_E2E_LOCAL_BASE_URL` for local edits or `AURA_E2E_OPENAI_API_KEY_FILE` for paid OpenAI calls. Leave these variables unset for the fixture suite.
+
+Long live tests use a fresh disk-backed Chromium profile per test, automatically removed on close. To repeat the storage check, leave both profiles idle for 665 seconds. The tests verify the original image, reference, prompt and history before and after reload without contacting a model provider.
+
+```bash
+AURA_E2E_STORAGE_IDLE=1 npm run test:e2e -- e2e/archive-storage.spec.ts --fully-parallel --workers=2
+```
 
 Playwright starts and stops its own temporary Vite instance at
 `http://127.0.0.1:5183`. Port 5183 must be free: the runner refuses to reuse an

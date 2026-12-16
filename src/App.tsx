@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
+import ArchiveStorageWarning from './archive/ArchiveStorageWarning'
 import Sidebar from './components/Sidebar'
 import SettingsView from './views/SettingsView'
 import GenerateView from './views/GenerateView'
@@ -59,6 +60,7 @@ function App() {
             />
             <main id="main-content" ref={mainRef} className="main-content" tabIndex={-1}>
                 <div className="view-wrapper">
+                    <ArchiveStorageWarning />
                     <div className="view-stack">
                         <div className="view-panel" hidden={currentView !== 'generate'} inert={currentView !== 'generate'}>
                             <GenerateView key={generateTransferKey} {...generateViewProps} />

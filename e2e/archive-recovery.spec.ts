@@ -263,6 +263,7 @@ test('manifest recovery upgrades an automatic placeholder, restores missing meta
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 1024;
         const url = canvas.toDataURL();
+        await archiveStore.listSummaries(); // Establish a healthy archive before adding a single orphan.
         await storage.save('img_orphan', url);
         await archiveStore.listSummaries();
         await archiveStore.setFavorite('orphan', true);

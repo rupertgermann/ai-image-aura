@@ -1,4 +1,4 @@
-import { SQLocal } from 'sqlocal';
+import { ArchiveDatabase } from '../db/ArchiveDatabase';
 import type { ArchiveImage, ArchiveImageSummary, ArchiveLayerStack } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
@@ -28,52 +28,14 @@ const upgradePlaceholder = `ON CONFLICT(id) DO UPDATE SET
     WHERE images.recovery_placeholder = 1`;
 
 export class SQLiteArchiveMetadataPort {
-    private sql: SQLocal;
-    private initializationPromise: Promise<void> | null = null;
+    private readonly db: ArchiveDatabase;
 
-    constructor() {
-        this.sql = new SQLocal('aura_database.sqlite3');
+    constructor(db = new ArchiveDatabase()) {
+        this.db = db;
     }
 
-    init(): Promise<void> {
-        if (!this.initializationPromise) {
-            this.initializationPromise = this.initializeSchema().catch((error) => {
-                this.initializationPromise = null;
-                throw error;
-            });
-        }
-
-        return this.initializationPromise;
-    }
-
-    private async initializeSchema(): Promise<void> {
-        await this.sql.sql`
-            CREATE TABLE IF NOT EXISTS images (
-                id TEXT PRIMARY KEY,
-                url TEXT NOT NULL,
-                prompt TEXT,
-                quality TEXT,
-                aspectRatio TEXT,
-                background TEXT,
-                timestamp TEXT,
-                model TEXT,
-                width INTEGER,
-                height INTEGER,
-                favorite INTEGER,
-                ref_ids TEXT,
-                style TEXT
-            );
-        `;
-
-        await this.sql.sql`ALTER TABLE images ADD COLUMN ref_ids TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN style TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN lighting TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN palette TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN layer_stack TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN favorite INTEGER`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN actual_parameters TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN cost_ledger TEXT`.catch(() => null);
-        await this.sql.sql`ALTER TABLE images ADD COLUMN recovery_placeholder INTEGER NOT NULL DEFAULT 0`.catch(() => null);
+    async init() {
+        await this.db.init();
     }
 
     async save(record: ArchiveMetadataRecord): Promise<void> {
@@ -89,9 +51,8 @@ export class SQLiteArchiveMetadataPort {
     }
 
     private async write(record: ArchiveMetadataRecord, conflict: 'REPLACE' | 'IGNORE' | 'RECOVER'): Promise<boolean> {
-        await this.init();
         const insert = conflict === 'RECOVER' ? 'INSERT' : `INSERT OR ${conflict}`;
-        const rows = await this.sql.sql(
+        const rows = await this.db.write(
             `${insert} INTO images (id, url, prompt, quality, aspectRatio, background, timestamp, model, width, height,
                  favorite, ref_ids, style, lighting, palette, layer_stack, actual_parameters, cost_ledger, recovery_placeholder)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -121,20 +82,17 @@ export class SQLiteArchiveMetadataPort {
     }
 
     async list(): Promise<ArchiveMetadataRecord[]> {
-        await this.init();
-        const rows = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images ORDER BY timestamp DESC`;
+        const rows = await this.db.sql<ArchiveImageRow>`SELECT * FROM images ORDER BY timestamp DESC`;
         return rows.map(toArchiveMetadataRecord);
     }
 
     async get(id: string): Promise<ArchiveMetadataRecord | null> {
-        await this.init();
-        const [row] = await this.sql.sql<ArchiveImageRow>`SELECT * FROM images WHERE id = ${id}`;
+        const [row] = await this.db.sql<ArchiveImageRow>`SELECT * FROM images WHERE id = ${id}`;
         return row ? toArchiveMetadataRecord(row) : null;
     }
 
     async listSummaries() {
-        await this.init();
-        const rows = await this.sql.sql<ArchiveSummaryRow & { has_inline_image: number }>`
+        const rows = await this.db.sql<ArchiveSummaryRow & { has_inline_image: number }>`
             SELECT id, prompt, quality, timestamp, favorite, cost_ledger, substr(url, 1, 5) = 'data:' AS has_inline_image
             FROM images ORDER BY timestamp DESC
         `;
@@ -145,16 +103,14 @@ export class SQLiteArchiveMetadataPort {
     }
 
     async setFavorite(id: string, favorite: boolean): Promise<void> {
-        await this.init();
-        const rows = await this.sql.sql`UPDATE images SET favorite = ${favorite ? 1 : 0} WHERE id = ${id} RETURNING id`;
+        const rows = await this.db.write`UPDATE images SET favorite = ${favorite ? 1 : 0} WHERE id = ${id} RETURNING id`;
         if (rows.length === 0) {
             throw new Error('Archive image no longer exists');
         }
     }
 
     async remove(id: string): Promise<void> {
-        await this.init();
-        await this.sql.sql`DELETE FROM images WHERE id = ${id}`;
+        await this.db.write`DELETE FROM images WHERE id = ${id}`;
     }
 }
 
