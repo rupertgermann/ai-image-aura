@@ -60,6 +60,8 @@ export async function expandFluxImageCaption({ prompt, boxes, images, dimensions
             model: local.model,
             stream: false,
             max_tokens: 2048,
+            // Qwen4 can spend the entire caption budget on thinking before emitting any text.
+            ...(/^qwen4(?::|$)/i.test(local.model) ? { reasoning_effort: 'none' } : {}),
             messages: [
                 { role: 'system', content: buildFluxSystemPrompt(plan.task, plan.locked.length > 0) },
                 { role: 'user', content },
