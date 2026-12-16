@@ -159,6 +159,8 @@ For scripted installs, append preset names to `download`, for example `scripts/l
 scripts/local-image-server.sh serve
 ```
 
+On Metal, the launcher creates faster [single-frame VAEs](docs/local-image-server.md#single-frame-vaes-on-metal) for Krea 2 Turbo and Qwen Image Layered on first use. It keeps both originals. To replay a run made with the original weights, use `SINGLE_FRAME_VAE=0 scripts/local-image-server.sh serve`.
+
 In a second terminal, check the model IDs. Adjust the port if you changed `SD_PORT`.
 
 ```bash

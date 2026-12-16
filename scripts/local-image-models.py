@@ -6,6 +6,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import single_frame_vae
+
 
 @dataclass(frozen=True)
 class Weight:
@@ -101,6 +103,10 @@ def deletion_plan(root, models, removed, retained):
     protected = {path.resolve() for w in keep for path in w.files(root)}
     paths = set()
     for weight in weight_set(models, removed) - keep:
+        if weight.name in single_frame_vae.CHECKSUMS:
+            cached = single_frame_vae.cache_path(root / ".cache" / weight.revision, weight.name)
+            if cached.is_file():
+                paths.add(cached)
         for path in weight.files(root):
             paths.add(path)
             if path.is_symlink() and weight.source.startswith("hf:"):
