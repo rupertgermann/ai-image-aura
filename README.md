@@ -44,7 +44,7 @@ The app includes Generate, Archive, Editor, and Settings views. It runs locally 
 | `qwen-image-2.1`, `flux-2-klein-4b` | Generate, reference edits, painted masks, and legacy Archive replay |
 | `z-image-turbo`, `krea-2-turbo` | Text-to-image in Generate and Autopilot |
 | `moss-image-sft` | Text-to-image and structured layout prompts in Generate |
-| `flux-3-image-klein`, `minimax-h3-image` | Generate and reference edits with ordered images. Supply the MiniMax weights during setup. |
+| `flux-3-image-klein`, `minimax-h3-image` | Generate and reference edits with ordered images. See [model downloads](#download-more-local-image-models). |
 | `ideogram-4.6-dev` | Screened native generation and reference edits. The BF16 and NF4 adapters add Magic Prompt and Snapback. BF16 also supports compatible image LoRAs. |
 | `qwen-image-layered` | Editor decomposition into editable RGBA layers |
 
@@ -78,12 +78,90 @@ Open the app in your browser and configure the provider for your chosen [model](
 
 ### Local image server (Qwen Image 2.1 + FLUX.2 klein 4B)
 
+Run these commands from the AURA checkout on the machine that will host the models. You need Bash, Git, CMake, a C++ toolchain, curl and Python 3.9 or later. On macOS, install the Xcode command line tools with `xcode-select --install` if needed. The launcher uses Metal on macOS and stores models and builds under `~/sd-cpp`. To change that location, export the same `SD_HOME` in every terminal.
+
 ```bash
 scripts/local-image-server.sh setup
 scripts/local-image-server.sh serve
 ```
 
-Enter `http://127.0.0.1:1234` in **Settings → Local server**, save it, and select **Test connection**. Bare setup keeps the Qwen and FLUX.2 presets. To add Z-Image-Turbo, run `scripts/local-image-server.sh setup z-image-turbo`. Run `scripts/local-image-server.sh serve z-image-turbo` to start that route alone. Set `SD_PORT` if another application uses port 1234. Set `SD_ORIGINS` when AURA runs on a different browser origin. [Local image server setup, smoke tests, and rollback](docs/local-image-server.md)
+In **Settings → Local server**, enter `http://127.0.0.1:1234`, save and select **Test connection**. The default setup installs Qwen Image 2.1 base and Turbo under one model ID, plus FLUX.2 klein 4B. Seeing two entries is expected. Set `SD_PORT` if another application uses port 1234. Set `SD_ORIGINS` to AURA’s browser origin if it differs from the defaults. [Ports, hardware and troubleshooting](docs/local-image-server.md)
+
+### Download more local image models
+
+Run these commands in a terminal from the AURA checkout on the server. **For a fresh installation**, follow steps 1–3 once, then use `scripts/local-image-server.sh download all`. This includes the default setup above. **To change an existing installation**, stop the launcher with Ctrl+C and run `scripts/local-image-server.sh manage`.
+
+**1. Choose your models and check access.** The full set needs about 140 GB of model weights at the default quantizations, plus space for builds, Python packages and Ideogram screening models. Shared files count once. For individual sizes and hardware details see the [preset table](docs/local-image-server.md#choose-a-preset).
+
+Qwen Image 2.1, FLUX.2 klein, Z-Image Turbo, MOSS Image SFT and Qwen Image Layered work without a Hugging Face account. For just these five, skip steps 2–3 and use the picker or run `scripts/local-image-server.sh download qwen turbo klein z-image-turbo moss-image-sft qwen-image-layered`.
+
+For the four additional models below, review each model’s terms. Sign in to Hugging Face in your browser and request access on the linked FLUX and Ideogram pages if prompted.
+
+| Preset | Model and access |
+| --- | --- |
+| `krea-2-turbo` | [Krea 2 Turbo](https://huggingface.co/krea/Krea-2-Turbo) · [Q4 GGUF](https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f/TURBO) |
+| `flux-3-image-klein` | [FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) · account approval required |
+| `minimax-h3-image` | [MiniMax H3 Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) · three files totaling about 49 GB |
+| `ideogram-4.6-dev` | [Ideogram 4.6 Dev Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) · account approval required, native runtime with local screening |
+
+**2. Install the Hugging Face CLI and sign in.** On macOS with Homebrew, run the commands below. On other platforms, install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli), CMake and Python 3.12 for Ideogram, then run the two `hf auth` commands.
+
+```bash
+brew install hf cmake python@3.12
+hf auth login
+hf auth whoami
+```
+
+Check that the reported account matches the one granted access in your browser. If the CLI prompts for a [token](https://huggingface.co/settings/tokens), use one with read access to the selected models. Keep it in the CLI credential store. AURA only needs the server URL.
+
+**3. Check access before transferring large files.** Run the checks for the gated models you selected. If you see `Access denied`, confirm access on the model page and check the account and token permissions from step 2.
+
+```bash
+hf download black-forest-labs/flux-3-image-klein model.safetensors \
+  --revision 3b767ff9b5261d71645e2ec49d87d298d955238d --dry-run
+hf download ideogram-ai/Ideogram-4.6-dev-Comfy diffusion_models/ideogram_4.6_int8_convrot.safetensors \
+  --revision d93b2476272e07ca999f8931ed950b7d8691c2ac --dry-run
+```
+
+**4. Install everything or pick models.** Wait for any other setup using the same `SD_HOME` to finish. To install all nine model IDs in one command, run:
+
+```bash
+scripts/local-image-server.sh download all
+```
+
+This installs both Qwen Image 2.1 checkpoints and the native Ideogram runtime. The two Qwen rows share one model ID. By default the server prefers Turbo. BF16 and NF4 are [alternative Ideogram runtimes](docs/local-image-server.md#install-a-screened-ideogram-runtime) with their own hardware requirements.
+
+For an interactive checklist, stop the running server first and run:
+
+```bash
+scripts/local-image-server.sh manage
+```
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ or `k` / `j` | Move between models |
+| Space | Tick a model to install it or untick an installed model to remove it |
+| `a` / `n` | Select all / clear all |
+| Enter | Review downloads and exact files to delete. Type `y` to apply |
+| Esc / `q` | Cancel without changes |
+
+The picker requires an interactive terminal and Python with `curses`. It recognizes files from previous installations. A checked row marked `+ repair` has a checkpoint but lacks a companion file or working runtime. Leave it selected and confirm to finish setup. Read the removal list carefully. Confirming permanently deletes the listed weights, including matching files directly under `~/sd-cpp/models` and files from the original download script. External symlink targets, files shared with retained presets, server builds, LoRAs and Ideogram’s Python and screening caches stay in place. If any requested installation fails, the picker skips all removals.
+
+For scripted installs, append preset names to `download`, for example `scripts/local-image-server.sh download flux-3-image-klein minimax-h3-image`. Without arguments, `download` still installs just the four models in the table. The launcher checks file sizes, reuses complete weights and installs the required server builds and companion files. If one preset fails, it tries the others, reports the successes and exits with a retry command for the failures. Resolve the cause and run that command. [Manual installation and model requirements](docs/local-image-server.md#choose-a-preset)
+
+**5. Restart and verify.** Stop the previous launcher with Ctrl+C, then start it without preset names to expose all installed models.
+
+```bash
+scripts/local-image-server.sh serve
+```
+
+In a second terminal, check the model IDs. Adjust the port if you changed `SD_PORT`.
+
+```bash
+curl -fsS http://127.0.0.1:1234/v1/models | python3 -c 'import json, sys; print(*(m["id"] for m in json.load(sys.stdin)["data"]), sep="\n")'
+```
+
+In **Settings → Local server**, select **Test connection**, then **Check model capabilities**. With the default pair, the three optional models and all four downloads installed, the server lists nine model IDs. Generate and Editor show the models that support the selected operation. Use Qwen Image Layered in **Editor → Decompose into layers**.
 
 ### Qwen Image 2.1 local server
 

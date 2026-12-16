@@ -4,6 +4,10 @@ Run `scripts/local-image-server.sh` from the AURA checkout. You need Bash, Git, 
 
 ## Install and connect
 
+For all nine model IDs, complete the [Hugging Face setup](../README.md#download-more-local-image-models) and run `scripts/local-image-server.sh download all`. To add or remove individual models, stop the server and run `scripts/local-image-server.sh manage`. Use the arrow keys and Space, then Enter to review and `y` to confirm. Unchecking a model marks its weights for permanent deletion. The list includes both Qwen checkpoints and native Ideogram. The BF16 and NF4 runtimes are separate, so an installed alternative can still appear after you remove native Ideogram.
+
+For the default pair only, run the following commands.
+
 ```sh
 scripts/local-image-server.sh setup
 scripts/local-image-server.sh serve
@@ -57,7 +61,9 @@ Z-Image-Turbo, MOSS-Image-SFT, and Qwen-Image-Layered publish under Apache 2.0. 
 
 ### Install Krea, FLUX 3, or MiniMax weights
 
-Create the `models` directory in your chosen `SD_HOME`, or use `~/sd-cpp/models` with the default install. Copy or link the named authorized checkpoint there before running `setup` for that preset. The launcher checks complete file sizes. Use the exact source revision below. `hf auth login` and `hf download` run in your terminal if Hugging Face requires sign-in. Keep the token in Hugging Face's local credential store.
+For automatic installation, follow [Download more local image models](../README.md#download-more-local-image-models). After checking access, run `scripts/local-image-server.sh download` for Krea, FLUX 3, MiniMax and native Ideogram, or append individual preset names. This command uses your local `hf` login for the pinned checkpoints. The existing `setup` command still supports manually supplied checkpoints.
+
+For manual installation, create the `models` directory in your chosen `SD_HOME`, or use `~/sd-cpp/models` with the default install. Copy or link the named authorized checkpoint there before running `setup` for that preset. The launcher checks complete file sizes. Use the exact source revision below. `hf auth login` and `hf download` run in your terminal if Hugging Face requires sign-in. Keep the token in Hugging Face's local credential store.
 
 - **Krea 2 Turbo.** Review the gated upstream model terms and obtain `TURBO/Krea-2-Turbo-Q4_K_M.gguf` from the revision `9721c3e` of the quantized checkpoint. Copy it to `Krea-2-Turbo-Q4_K_M.gguf` under the models directory. The Community License covers commercial use below its revenue threshold and sets conditions for distribution and content filtering. For single-user local use, review the prompt before each run and the generated image before you save or share it. For automated use, set up appropriate filtering for the deployment. Validate your filtering before serving the route to others. [Publisher access](https://huggingface.co/krea/Krea-2-Turbo) · [Q4_K_M file](https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f/TURBO) · [Community License, sections 2–4](https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/assets/hf_samples/LICENSE.pdf)
 - **FLUX 3 Image Klein.** Accept the FLUX Kommunity License for the distilled checkpoint. Download `model.safetensors` from `3b767ff9b5261d71645e2ec49d87d298d955238d` and place it in the models directory as `flux-3-image-klein.safetensors`. `setup flux-3-image-klein` reuses the FLUX.2 VAE if present. Select a local vision model in AURA to expand prompts and ordered references for FLUX 3 without a hosted service. [Publisher access and license](https://huggingface.co/black-forest-labs/flux-3-image-klein) · [Prompt upsampling](https://github.com/black-forest-labs/flux-3-image-klein/blob/bfc8889a4497f846416f253a3972a1941ac698b9/README.md#prompt-upsampling)
@@ -65,7 +71,7 @@ Create the `models` directory in your chosen `SD_HOME`, or use `~/sd-cpp/models`
 
 ### Install a screened Ideogram runtime
 
-Use the model agreement for the selected snapshot. For the native route, obtain `diffusion_models/ideogram_4.6_int8_convrot.safetensors` from revision `d93b247` and place it in the models directory. Run `setup ideogram-4.6-dev` to install the pinned Metal or other native build and the adapter's local Python environment. The adapter checks text, references, and outputs with local screeners. It uses a private authenticated connection to the native backend. [Native checkpoint](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/d93b2476272e07ca999f8931ed950b7d8691c2ac) · [Weight agreement](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) · [Screening requirements](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/docs/safety.md#inference-time-filters)
+Use the model agreement for the selected snapshot. For the native route, run `scripts/local-image-server.sh download ideogram-4.6-dev` with Python 3.12 installed. For manual installation, obtain `diffusion_models/ideogram_4.6_int8_convrot.safetensors` from revision `d93b247` and place it in the models directory. Run `setup ideogram-4.6-dev` to install the pinned Metal or other native build and the adapter's local Python environment. The adapter checks text, references, and outputs with local screeners. It uses a private authenticated connection to the native backend. [Native checkpoint](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/tree/d93b2476272e07ca999f8931ed950b7d8691c2ac) · [Weight agreement](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) · [Screening requirements](https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/docs/safety.md#inference-time-filters)
 
 For the adapter, install Python 3.12 and run one of these explicit setup commands. Setup uses your local Hugging Face sign-in for gated weight snapshots. `IDEOGRAM_CACHE` defaults to `$SD_HOME/ideogram` and stores the Python environment, snapshots, and screening weights. Use the CUDA or ROCm PyTorch wheel index for the NF4 setup on compatible hardware. [BF16 snapshot](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) · [NF4 snapshot and hardware](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4#model-zoo)
 
@@ -119,7 +125,7 @@ The launcher uses `88411ef` for Qwen Image 2.1, FLUX.2, Z-Image, Krea, and Qwen-
 
 New builds go under `$SD_HOME/builds/<revision>/<backend>/`. `setup` can also reuse an existing matching build under `$SD_HOME/stable-diffusion.cpp/build/`. Downloads use `$SD_HOME/models/.cache/<revision>/` and can reuse complete named files from `$SD_HOME/models/`. The same FLUX.2 VAE can serve FLUX.2, FLUX 3, MOSS, and native Ideogram. Krea and FLUX 3 share the Qwen3-VL-4B encoder. Native Ideogram can reuse the Qwen3-VL-8B encoder used by Qwen Image 2.1.
 
-If a download stops, rerun the same `setup` command to resume its `.part` file. Each file gets up to five transfer attempts. An attempt times out if the connection takes more than 20 seconds to start or the download stays below 32 KiB/s for 45 seconds.
+For a failed Hugging Face transfer, retry `download` with the affected preset names. For a curl transfer, rerun the original command to resume its `.part` file. Each file gets up to five transfer attempts. An attempt times out if the connection takes more than 20 seconds to start or the download stays below 32 KiB/s for 45 seconds.
 
 Stop the launcher with Ctrl-C before changing the active routes. For a legacy-only rollback, restart with the legacy presets.
 
