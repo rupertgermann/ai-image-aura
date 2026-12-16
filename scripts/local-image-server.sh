@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Set up, run, and smoke-test local AURA image models. See docs/local-image-server.md.
 #   scripts/local-image-server.sh setup [preset ...]  # default: qwen, turbo, klein
+#   scripts/local-image-server.sh download all         # all nine model IDs, including both Qwen checkpoints
+#   scripts/local-image-server.sh download [preset ...] # default: Krea, FLUX 3, MiniMax and native Ideogram
+#   scripts/local-image-server.sh manage               # interactively install or remove models
 #   scripts/local-image-server.sh serve [preset ...]  # default: all installed routes via llama-swap
 #   scripts/local-image-server.sh start [preset]      # direct server (default: turbo)
 #   scripts/local-image-server.sh test [model-id]      # default: qwen-image-2.1
@@ -29,6 +32,8 @@ LEGACY_REF=88411ef1e0688ff2df1010aeeb5d92b2d8cea2be
 NEW_REF=1f843098c1f25f432846aa7e4fc11011b53ff51c
 OLD_PRESETS=(qwen turbo klein)
 NEW_PRESETS=(z-image-turbo krea-2-turbo moss-image-sft flux-3-image-klein minimax-h3-image qwen-image-layered ideogram-4.6-dev)
+ALL_PRESETS=("${OLD_PRESETS[@]}" "${NEW_PRESETS[@]}")
+HF_PRESETS=(krea-2-turbo flux-3-image-klein minimax-h3-image ideogram-4.6-dev)
 IDEOGRAM_ALTERNATES=(ideogram-bf16 ideogram-nf4)
 LLAMA_SWAP_VERSION=256
 LLAMA_SWAP="$SD_HOME/bin/llama-swap"
@@ -68,9 +73,11 @@ revision() {
     esac
 }
 
-# Fields are option, local filename, pinned Hugging Face URL, bytes and source revision.
-# A missing URL means the user supplies the licensed artifact locally.
-weight() { printf '%s|%s|%s|%s|%s\n' "$1" "$2" "${3:+https://huggingface.co/$3/resolve/$4/$5}" "$6" "$4"; }
+# Fields are option, local filename, download source, bytes and source revision.
+weight() { printf '%s|%s|%s|%s|%s\n' "$1" "$2" "https://huggingface.co/$3/resolve/$4/$5" "$6" "$4"; }
+
+# Only the explicit download command fetches these checkpoints.
+hf_weight() { printf '%s|%s|hf:%s:%s|%s|%s\n' "$1" "$2" "$3" "$5" "$6" "$4"; }
 
 preset_weights() {
     local flux2_vae=(--vae flux2-vae.safetensors Comfy-Org/flux2-dev 9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7 split_files/vae/flux2-vae.safetensors 336213556)
@@ -98,7 +105,7 @@ preset_weights() {
             weight --vae flux1-vae.safetensors Comfy-Org/z_image_turbo 6fc90a3b1b653e935a0d175e260736de25b84df5 split_files/vae/ae.safetensors 335304388
             weight --llm Qwen3-4B-Instruct-2507-Q4_K_M.gguf unsloth/Qwen3-4B-Instruct-2507-GGUF a06e946bb6b655725eafa393f4a9745d460374c9 Qwen3-4B-Instruct-2507-Q4_K_M.gguf 2497281120 ;;
         krea-2-turbo)
-            weight --diffusion-model Krea-2-Turbo-Q4_K_M.gguf '' 9721c3ec932c43dff6dbb5793a816d9ad105277f '' 7216993376
+            hf_weight --diffusion-model Krea-2-Turbo-Q4_K_M.gguf realrebelai/KREA-2_GGUFs 9721c3ec932c43dff6dbb5793a816d9ad105277f TURBO/Krea-2-Turbo-Q4_K_M.gguf 7216993376
             weight "${qwen4_vl[@]}"
             weight --vae wan_2.1_vae.safetensors Comfy-Org/Wan_2.1_ComfyUI_repackaged d6258323e18f14c60d37899da97ca555f3118259 split_files/vae/wan_2.1_vae.safetensors 253815318 ;;
         moss-image-sft)
@@ -107,19 +114,19 @@ preset_weights() {
             weight --llm Qwen3.5-9B-Q4_K_M.gguf unsloth/Qwen3.5-9B-GGUF 3885219b6810b007914f3a7950a8d1b469d598a5 Qwen3.5-9B-Q4_K_M.gguf 5680522464
             weight --tokenizer moss-qwen35-tokenizer.json OpenMOSS-Team/MOSS-Image-Base 85975793d8b3d432f1b6e27f352abaa4c2a4c0d3 tokenizer/tokenizer.json 19989325 ;;
         flux-3-image-klein)
-            weight --diffusion-model flux-3-image-klein.safetensors '' 3b767ff9b5261d71645e2ec49d87d298d955238d '' 11097404512
+            hf_weight --diffusion-model flux-3-image-klein.safetensors black-forest-labs/flux-3-image-klein 3b767ff9b5261d71645e2ec49d87d298d955238d model.safetensors 11097404512
             weight "${flux2_vae[@]}"
             weight "${qwen4_vl[@]}" ;;
         minimax-h3-image)
-            weight --diffusion-model minimax_h3_image_pruned_int8_convrot.safetensors '' bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 '' 20979314802
-            weight --vae minimax_h3_image_vae_fp16.safetensors '' bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 '' 1168505312
-            weight --llm qwen3vl_32b_minimax_h3_int8_convrot.safetensors '' bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 '' 27141342152 ;;
+            hf_weight --diffusion-model minimax_h3_image_pruned_int8_convrot.safetensors Comfy-Org/MiniMax-H3-Image bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors 20979314802
+            hf_weight --vae minimax_h3_image_vae_fp16.safetensors Comfy-Org/MiniMax-H3-Image bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 vae/minimax_h3_image_vae_fp16.safetensors 1168505312
+            hf_weight --llm qwen3vl_32b_minimax_h3_int8_convrot.safetensors Comfy-Org/MiniMax-H3-Image bacff39403ac8e4a4cb6e34d5a130455b3da3bf2 text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors 27141342152 ;;
         qwen-image-layered)
             weight --diffusion-model qwen-image-layered-Q4_K_M.gguf unsloth/Qwen-Image-Layered-GGUF 4bb0a560b7a8fb190b10498992ea39af5a80ff04 qwen-image-layered-Q4_K_M.gguf 12843358848
             weight --vae qwen_image_layered_vae.safetensors Comfy-Org/Qwen-Image-Layered 02130716aaf54a36f84c9fcfa8a373ab06284e2b split_files/vae/qwen_image_layered_vae.safetensors 253816616
             weight --llm Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf mradermacher/Qwen2.5-VL-7B-Instruct-GGUF cfa2baa09946b211c107e6e104948987a64dd2c1 Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf 4683072512 ;;
         ideogram-4.6-dev)
-            weight --diffusion-model ideogram_4.6_int8_convrot.safetensors '' d93b2476272e07ca999f8931ed950b7d8691c2ac '' 9588217306
+            hf_weight --diffusion-model ideogram_4.6_int8_convrot.safetensors ideogram-ai/Ideogram-4.6-dev-Comfy d93b2476272e07ca999f8931ed950b7d8691c2ac diffusion_models/ideogram_4.6_int8_convrot.safetensors 9588217306
             weight "${flux2_vae[@]}"
             weight "${qwen8_vl[@]}" ;;
     esac
@@ -199,7 +206,7 @@ select_qwen() {
 resolve_preset() {
     local preset="$1" candidate
     case "$preset" in qwen-image-2.1) preset="$(select_qwen)" ;; flux-2-klein-4b) preset=klein ;; esac
-    for candidate in "${OLD_PRESETS[@]}" "${NEW_PRESETS[@]}" "${IDEOGRAM_ALTERNATES[@]}"; do
+    for candidate in "${ALL_PRESETS[@]}" "${IDEOGRAM_ALTERNATES[@]}"; do
         if [[ "$candidate" == "$preset" ]]; then echo "$preset"; return; fi
     done
     die "unknown preset '$preset' (expected: ${OLD_PRESETS[*]} ${NEW_PRESETS[*]} ${IDEOGRAM_ALTERNATES[*]})"
@@ -309,6 +316,7 @@ install_llama_swap() (
 download_weight() {
     local file="$1" url="$2" bytes="$3" ref="$4" target attempt
     if weight_path "$file" "$ref" "$bytes" >/dev/null; then log "have $file"; return; fi
+    [[ "$url" != hf:* ]] || die "missing checkpoint $file. Run the download command again."
     need curl
     target="$MODELS/.cache/$ref/$file"
     mkdir -p "$(dirname "$target")"
@@ -328,15 +336,69 @@ download_weight() {
     die "incomplete download: $target.part. Run setup again to resume."
 }
 
+download_checkpoints() {
+    local option file url bytes rev repo path dir args
+    while IFS='|' read -r option file url bytes rev; do
+        [[ "$url" == hf:* ]] || continue
+        if weight_path "$file" "$rev" "$bytes" >/dev/null; then continue; fi
+        need hf
+        IFS=: read -r _ repo path <<< "$url"
+        dir="$MODELS/.cache/$rev"
+        # hf can reuse a truncated file when its local metadata still matches.
+        args=(download "$repo" "$path" --revision "$rev" --local-dir "$dir")
+        if [[ -f "$dir/$path" ]] && ! weight_ready "$dir/$path" "$bytes"; then
+            args+=(--force-download)
+        fi
+        if ! hf "${args[@]}"; then
+            log "Check https://huggingface.co/$repo for access and run 'hf auth login' with the same account."
+            return 1
+        fi
+        if ! weight_ready "$dir/$path" "$bytes"; then
+            log "Incomplete $dir/$path (expected $bytes bytes)."
+            return 1
+        fi
+        # The launcher uses flat filenames, including a unique name for FLUX's model.safetensors.
+        mv "$dir/$path" "$dir/$file" || return 1
+    done < <(preset_weights "$1")
+}
+
+# Use a fresh shell per preset so a failed transfer, build or adapter setup
+# keeps its nonzero exit status without interrupting unrelated downloads.
+cmd_download() {
+    local variants=("$@") preset ready=() failed=()
+    if [[ $# == 0 ]]; then variants=("${HF_PRESETS[@]}")
+    elif [[ $# == 1 && "$1" == all ]]; then variants=("${ALL_PRESETS[@]}")
+    fi
+    for preset in "${variants[@]}"; do
+        resolve_preset "$preset" >/dev/null
+    done
+    for preset in "${variants[@]}"; do
+        log "installing $preset"
+        if "$SCRIPT" _download "$preset"; then
+            ready+=("$preset")
+        else
+            failed+=("$preset")
+        fi
+    done
+    if [[ ${#ready[@]} -gt 0 ]]; then log "ready: ${ready[*]}"; fi
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        die "failed: ${failed[*]}. Retry with '$0 download ${failed[*]}'."
+    fi
+    log "Run '$0 serve' to expose all installed models."
+}
+
 cmd_setup() (
+    local mode="$1"
+    shift
     local variants=("$@") preset option file url bytes rev binary built=' ' lock runtime
     [[ $# -gt 0 ]] || variants=("${OLD_PRESETS[@]}")
-    # Validate all explicitly supplied artifacts before downloading or building anything.
+    # Manual setup validates every supplied checkpoint before starting a build.
     for preset in "${variants[@]}"; do
         preset="$(resolve_preset "$preset")"
+        [[ "$mode" == setup ]] || continue
         while IFS='|' read -r option file url bytes rev; do
-            if [[ -z "$url" ]] && ! weight_path "$file" "$rev" "$bytes" >/dev/null; then
-                die "place the authorized $file ($bytes bytes) in $MODELS. See docs/local-image-server.md."
+            if [[ "$url" == hf:* ]] && ! weight_path "$file" "$rev" "$bytes" >/dev/null; then
+                die "place the authorized $file ($bytes bytes) in $MODELS or run '$0 download $preset'. See docs/local-image-server.md."
             fi
         done < <(preset_weights "$preset")
     done
@@ -349,6 +411,10 @@ cmd_setup() (
     install_llama_swap
     for preset in "${variants[@]}"; do
         preset="$(resolve_preset "$preset")"
+        if [[ "$mode" == _download ]]; then
+            if [[ "${REBUILD:-0}" != 1 ]] && preset_ready "$preset"; then continue; fi
+            download_checkpoints "$preset"
+        fi
         runtime="$(ideogram_runtime "$preset")"
         if [[ "$preset" == ideogram-bf16 || "$preset" == ideogram-nf4 ]]; then
             "$SCRIPT_DIR/ideogram-local/setup.sh" --cache-dir "$IDEOGRAM_CACHE" --runtime "$runtime"
@@ -368,8 +434,21 @@ cmd_setup() (
             "$SCRIPT_DIR/ideogram-local/setup.sh" --cache-dir "$IDEOGRAM_CACHE" --runtime "$runtime"
         fi
     done
-    log "ready. Run '$0 serve', then '$0 test <model-id>' in another terminal."
+    if [[ "$mode" == setup ]]; then
+        log "ready. Run '$0 serve', then '$0 test <model-id>' in another terminal."
+    fi
 )
+
+# Share the launcher's exact filenames and revisions with the terminal picker.
+model_catalog() {
+    local preset state
+    for preset in "${ALL_PRESETS[@]}"; do
+        state=missing
+        if [[ -x "$LLAMA_SWAP" ]] && preset_ready "$preset"; then state=ready; fi
+        printf '%s %s\n' "$preset" "$state"
+        preset_weights "$preset"
+    done
+}
 
 # The launcher guard enforces origins before forwarding to either server protocol.
 run_loopback() {
@@ -484,11 +563,14 @@ PY
 [[ "$(revision turbo)" =~ ^[0-9a-f]{40}$ && "$(revision moss-image-sft)" =~ ^[0-9a-f]{40}$ ]] || die "use a full commit SHA for SD_CPP_REF or SD_CPP_NEW_REF"
 case "${QWEN_VARIANT:-}" in ''|qwen|turbo) ;; *) die 'QWEN_VARIANT must be qwen or turbo' ;; esac
 case "${1:-}" in
-    setup) shift; cmd_setup "$@" ;;
+    setup|_download) cmd_setup "$@" ;;
+    download) shift; cmd_download "$@" ;;
+    manage) need python3; exec python3 "$SCRIPT_DIR/local-image-models.py" "$SCRIPT" "$SD_HOME" ;;
+    _catalog) model_catalog ;;
     serve) shift; cmd_serve "$@" ;;
     start) cmd_start "${2:-}" ;;
     test) need python3; exec python3 "$LOOPBACK" test --host "$HOST" --port "$PORT" --origins "$ORIGINS" --model "$(model_id "$(resolve_preset "${2:-turbo}")")" ;;
     _ideogram_native) cmd_ideogram_native "$2" ;;
-    -h|--help|help) sed -n '2,13p' "$0" ;;
-    *) sed -n '2,13p' "$0"; exit 1 ;;
+    -h|--help|help) sed -n '2,16p' "$0" ;;
+    *) sed -n '2,16p' "$0"; exit 1 ;;
 esac

@@ -2278,6 +2278,19 @@ textarea.aura-input {
     width: 100%;
 }
 
+.local-model-download :is(summary, a) { color: var(--color-charcoal); }
+.local-model-download p { margin-top: 8px; }
+.local-model-download > code {
+    display: block;
+    margin-top: 8px;
+    padding: 8px 12px;
+    background: var(--color-canvas);
+    color: var(--color-charcoal);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
 .mobile-about { display: none; }
 
 .input-group {

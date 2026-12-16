@@ -358,6 +358,21 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
             {configuredUrl && connection?.status === 'connected' && connection.models.length > 0 && (
                 <LocalImageModelCapabilities url={configuredUrl} models={connection.models} />
             )}
+            <details className="section-desc local-model-download">
+                <summary>Install or remove local image models</summary>
+                <p>
+                    Stop the server, then run this in a terminal from the AURA checkout.
+                    Use the arrow keys and Space to select models. Press Enter to review installs and removals.
+                </p>
+                <code>scripts/local-image-server.sh manage</code>
+                <p>
+                    To install all nine models (about 140 GB of weights), follow the{' '}
+                    <a className="inline-link" href="https://github.com/rupertgermann/ai-image-aura/blob/main/README.md#download-more-local-image-models"
+                        target="_blank" rel="noopener noreferrer">Hugging Face setup guide</a>, then run
+                </p>
+                <code>scripts/local-image-server.sh download all</code>
+                <p>Restart the server with <code>scripts/local-image-server.sh serve</code>, then select <strong>Test connection</strong>.</p>
+            </details>
         </section>
     );
 };
