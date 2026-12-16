@@ -333,7 +333,7 @@ class Smoke:
         return path
 
     def decompose(self, prefix):
-        size = (640, 448)
+        size = (384, 256)
         source = self.fixture('source.png', size)
         payload = {'prompt': 'A red rectangle on a pale cream background', 'width': size[0], 'height': size[1],
                    'seed': 42, 'qwen_image_layers': 2, 'batch_count': 1, 'output_format': 'png',

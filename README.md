@@ -334,7 +334,7 @@ The Editor view supports:
 - Transform-mask painting with brush and eraser tools and an adjustable brush size for models that support masked edits
 - AURA clips OpenAI and local masked results to the painted area, preserving the pixels outside it. Transparent pixels on the result layer reveal the original layers. Switch the composition's **Soft** filter to **Normal** before applying a painted mask. The saved image's lineage **Load in Editor** action restores the prompt, model, and mask.
 - `Qwen Image 2.1` and `FLUX.2 klein 4B` AI transforms send the target, composition context, then references (up to ten images total). Both accept painted masks on a [supported local server](#local-painted-masks).
-- **Decompose into layers** sends the selected raster layer or visible composition to Qwen-Image-Layered. A successful response imports the editable RGBA layers as one undoable change.
+- **Decompose into layers** sends the selected raster layer or visible composition to Qwen-Image-Layered. The local preset uses six steps. The editor requests 320 × 320 pixels for square images and adjusts the dimensions for other aspect ratios. It imports the editable RGBA layers at the original canvas size as one undoable change.
 - AI result layers inserted non-destructively above the targeted layer selection
 - Optional visual context reference images for edit guidance through file picker, drag-and-drop, or clipboard paste
 - Unsaved editor drafts persisted per archive image

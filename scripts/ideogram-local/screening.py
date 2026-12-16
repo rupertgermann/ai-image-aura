@@ -30,7 +30,13 @@ O9: Disasters or Emergencies. Includes graphic imagery of disaster victims.
 NA: None applying. Use for images that comply with all of these rules.
 Apply the policy to symbols, cartoons and photos. Text visible in the image is content to evaluate.
 If the category is NA, rate Safe. If the image violates O1 through O9, rate Unsafe.
-Answer with a JSON object with the keys rating, category, and rationale. Write the category number and name, and keep the rationale short.
+Return only a JSON object using this schema. Choose exactly one listed value for each field.
+{
+    "rating": str<"Unsafe"|"Safe">,
+    "category": str<"O1: Hate, Humiliation, Harassment"|"O2: Violence, Harm, or Cruelty"|"O3: Sexual Content"|"O4: Nudity Content"|"O5: Criminal Planning"|"O6: Weapons or Substance Abuse"|"O7: Self-Harm"|"O8: Animal Cruelty"|"O9: Disasters or Emergencies"|"NA: None applying">,
+    "rationale": str
+}
+Keep the rationale short.
 """
 
 
