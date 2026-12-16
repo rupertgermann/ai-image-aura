@@ -16,7 +16,7 @@ import {
 
 const imageOrigin = 'http://127.0.0.1:6123';
 const visionOrigin = 'http://127.0.0.1:6143';
-const visionModel = 'fixture-vision';
+const visionModel = 'qwen4:latest';
 const cors = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, POST',
@@ -556,6 +556,7 @@ test('FLUX uses local captioning, reconciles box coordinates and enforces the te
     expect(visionRequests).toHaveLength(2);
     expect(visionRequests[0]).toMatchObject({
         model: visionModel,
+        reasoning_effort: 'none',
         messages: [
             { role: 'system', content: expect.stringContaining('The attached references are in order.') },
             { role: 'user', content: [
@@ -565,6 +566,7 @@ test('FLUX uses local captioning, reconciles box coordinates and enforces the te
         ],
     });
     expect(visionRequests[1]).toMatchObject({ model: visionModel, response_format: { type: 'json_schema' } });
+    expect(visionRequests[1]).not.toHaveProperty('reasoning_effort');
     expect(jobs).toEqual([expect.objectContaining({ prompt: effectiveCaption, ref_images: ordered.map(pngUrl), sample_params: { sample_steps: 16 }, seed: expect.any(Number) })]);
     await openView(page, 'Archive');
     await page.getByRole('button', { name: `Open image: ${prompt}`, exact: true }).click();
