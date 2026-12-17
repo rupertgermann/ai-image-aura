@@ -23,7 +23,7 @@ import type { CompletionNotificationPort } from '../app/CompletionNotificationPo
 import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
 import { LocalImageRunCaption, LocalImageRunControls } from '../generate-session/LocalImageRunControls';
 import { getLocalPromptMode, withFluxImageBoxes } from '../generate-session/localImageOptions';
-import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
+import { canSelectLocalImageModel, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import { validSamplingSteps, type LocalImageRun } from '../local-images/LocalImageRun';
 import {
     buildImageModelGenerateReferenceRunPlan,
@@ -330,7 +330,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
             : null;
     const offeredModels = getImageModelUiChoices().filter((choice) => imageModelSupportsGeneration(choice.slug)
         && (!isNewLocalImageModelSlug(choice.slug) || localImageModels?.some((route) =>
-            route.id === choice.slug && route.ready !== false && route.features.generation)));
+            route.id === choice.slug && canSelectLocalImageModel(route) && route.features.generation)));
     const currentModelIsOffered = offeredModels.some((choice) => choice.slug === model);
     const resultReferenceCapacityMessage = getImageModelReferenceCapacityMessage(model, referenceImages.length, 'generation');
     const activeModelDraftKey = getImageModelDraftKey(model);
@@ -790,7 +790,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                     )}
                     {imageModelReferenceWarning && <div key="reference-warning" className="info-message">{imageModelReferenceWarning}</div>}
                     {localInputError && <div key="local-input-error" role="status" className="info-message">{localInputError}</div>}
-                    {localRoute.status === 'checking' && <div key="local-route-checking" role="status" className="info-message">Checking model runtime…</div>}
+                    {localRoute.status === 'checking' && <div key="local-route-checking" role="status" className="info-message">{localRoute.message}</div>}
                     {localRouteWarning && <div key="local-route-warning" className="info-message">{localRouteWarning} <button className="inline-link" onClick={onOpenSettings}>Open Settings</button></div>}
                     {structuredAutopilot && <div key="structured-autopilot" className="info-message">Use Single Shot to run a JSON prompt. Choose a natural-language prompt mode for Autopilot.</div>}
                     {resultReferenceCapacityMessage && successfulBatchResults.length > 0 && <div key="reference-capacity" className="info-message">{resultReferenceCapacityMessage}</div>}

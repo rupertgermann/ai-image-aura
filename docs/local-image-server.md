@@ -110,6 +110,8 @@ scripts/local-image-server.sh serve ideogram-nf4
 
 Select one Ideogram runtime per launcher. Bare `serve` prefers native, then BF16, then NF4. Settings shows the runtime and available operations. Verify the adapter's readiness under `/upstream/ideogram-4.6-dev/aura/v1/capabilities` with llama-swap, or `/aura/v1/capabilities` with `start`. Native serves plain text and JSON with reference edits. Switch to a ready BF16 or NF4 adapter for Magic Prompt and Snapback. Select BF16 for user image LoRAs. [Native sampler and limits](https://github.com/leejet/stable-diffusion.cpp/blob/1f843098c1f25f432846aa7e4fc11011b53ff51c/docs/models/ideogram4.md)
 
+When you select Ideogram, AURA waits up to five minutes for the runtime and local safety checks to finish loading. Switching models stops the wait. If the adapter restarts just before generation or editing and returns its startup HTTP 503, AURA waits for readiness and retries once. Scripts that call the server directly should check for `ready: true` on the Ideogram capabilities entry before submitting an image request.
+
 To install a compatible image LoRA for BF16, place `<name>.safetensors` in `$IDEOGRAM_CACHE/adapters/`. Select the adapter and strength in the model controls. For an adapter trained with caption dropout, add a same-stem `<name>.json` beside the weights with `{"captionDropout":true}`. AURA can then send the adapter's guidance scale and negative prompt. [Ideogram image LoRA examples](https://github.com/ideogram-oss/ideogram4.6/tree/8d4685de27e2ba222dee8c757842c923f4cbb67d/examples/lora_training)
 
 ## Local model controls

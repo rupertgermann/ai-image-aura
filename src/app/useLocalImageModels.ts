@@ -8,6 +8,7 @@ import {
 import {
     FLUX_2_KLEIN_4B_IMAGE_MODEL,
     FLUX_3_IMAGE_KLEIN_IMAGE_MODEL,
+    IDEOGRAM_4_6_DEV_IMAGE_MODEL,
     getImageModelLabel,
     isLocalImageModelSlug,
     type ImageModelSlug,
@@ -40,7 +41,7 @@ export function useLocalImageModels(url: string | null) {
 }
 
 type RouteResult = { status: 'resolved'; route: LocalImageModelRoute } | { status: 'error'; message: string };
-type RouteState = RouteResult | { status: 'idle' | 'checking' };
+type RouteState = RouteResult | { status: 'idle' } | { status: 'checking'; message: string };
 
 export function useLocalImageModelRoute({
     credential,
@@ -59,15 +60,19 @@ export function useLocalImageModelRoute({
     useEffect(() => {
         if (!request) return;
         const controller = new AbortController();
-        void discoverLocalImageModel(request.credential, request.model, (input, init) =>
-            fetch(input, { ...init, signal: controller.signal }))
+        const { signal } = controller;
+        const fetchRoute: typeof fetch = (input, init) => fetch(input, {
+            ...init,
+            signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+        });
+        void discoverLocalImageModel(request.credential, request.model, fetchRoute, signal)
             .then((route) => {
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
                 setLoaded({ request, result: route
                     ? { status: 'resolved', route }
                     : { status: 'error', message: `${getImageModelLabel(request.model)} is unavailable on the configured local image server.` } });
             }).catch((error: unknown) => {
-                if (!controller.signal.aborted) setLoaded({ request, result: {
+                if (!signal.aborted) setLoaded({ request, result: {
                     status: 'error',
                     message: error instanceof Error ? error.message : 'The selected model route could not be checked.',
                 } });
@@ -76,7 +81,12 @@ export function useLocalImageModelRoute({
     }, [request]);
 
     if (!request) return { status: 'idle' };
-    return loaded?.request === request ? loaded.result : { status: 'checking' };
+    return loaded?.request === request ? loaded.result : {
+        status: 'checking',
+        message: request.model === IDEOGRAM_4_6_DEV_IMAGE_MODEL
+            ? 'Waiting for Ideogram and local safety checks to be ready…'
+            : 'Checking model runtime…',
+    };
 }
 
 export function isPreferredLocalFlux(

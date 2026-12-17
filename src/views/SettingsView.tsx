@@ -439,7 +439,7 @@ function LocalImageModelCapabilities({ url, models }: { url: string; models: rea
                 {getImageModelLabel(id)}{isPreferredLocalFlux(id, models, 'generation') ? ' (preferred)' : ''}
             </option>)}
         </select>
-        {state.status === 'checking' && <p role="status">Checking model runtime…</p>}
+        {state.status === 'checking' && <p role="status">{state.message}</p>}
         {route && <pre className="local-model-output">
             <code>{route.id} · {route.runtime}{route.runtimeRevision ? ` (${route.runtimeRevision})` : ''} · {route.routing}</code>
             <code>{route.ready === true ? 'Weights ready' : route.ready === false ? 'Runtime unavailable' : 'Weight readiness unverified'}

@@ -31,7 +31,7 @@ import { QWEN_LAYER_COUNTS } from '../image-workflow/ImageWorkflow';
 import type { EditorReplay } from '../lineage/replayLineageStep';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
-import type { LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
+import { canSelectLocalImageModel, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import type { LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { validSamplingSteps, type LocalImageOptions } from '../local-images/LocalImageRun';
 import { LocalImageRunCaption, LocalImageRunControls, LocalStepsField } from '../generate-session/LocalImageRunControls';
@@ -121,7 +121,7 @@ const EditorView: React.FC<EditorViewProps> = ({
             : !activeModel.capabilities.edits ? `${activeModel.label} does not support AI transforms. Choose an editing model.` : null;
     const editModelChoices = getImageModelUiChoices().filter(({ slug }) => imageModelSupportsEdit(slug)
         && (!isNewLocalImageModelSlug(slug) || localImageModels?.some((route) =>
-            route.id === slug && route.ready !== false && route.features.edits)));
+            route.id === slug && canSelectLocalImageModel(route) && route.features.edits)));
     const layeredCatalogRoute = localImageModels?.find(({ id }) => id === QWEN_IMAGE_LAYERED_IMAGE_MODEL);
     const layeredRouteState = useLocalImageModelRoute({
         credential: localCredential, model: QWEN_IMAGE_LAYERED_IMAGE_MODEL, active: isActive && decompositionOpen && !!layeredCatalogRoute,
@@ -837,7 +837,7 @@ const EditorView: React.FC<EditorViewProps> = ({
                                 </div>
                             )}
                             {maskStatus && !maskEditorOpen && <div className="info-message mini" role="status">{maskStatus}</div>}
-                            {editRoute.status === 'checking' && <p role="status">Checking model runtime…</p>}
+                            {editRoute.status === 'checking' && <p role="status">{editRoute.message}</p>}
                             {editRouteWarning && <p className="info-message mini">{editRouteWarning} <button type="button" className="inline-link" onClick={onOpenSettings}>Open Settings</button></p>}
                             {localTargetUnavailable && <div className="error-message mini" role="alert">
                                 The saved AI transform target is unavailable. <button type="button" className="inline-link" onClick={() => setLocalReplayDraft(undefined)}>Use current target</button>
