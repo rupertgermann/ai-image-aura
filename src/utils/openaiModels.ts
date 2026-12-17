@@ -178,7 +178,8 @@ export function sanitizeImageModel(value: unknown): ImageModelSlug {
     return isRetiredImageModelSlug(value) ? RETIRED_IMAGE_MODELS[value].replacement : DEFAULT_IMAGE_MODEL;
 }
 
-export function getImageModelLabel(slug: string): string {
+export function getImageModelLabel(slug: string | undefined): string {
+    if (!slug) return 'Unknown model';
     if (isImageModelSlug(slug)) return IMAGE_MODEL_REGISTRY[slug].label;
     return isRetiredImageModelSlug(slug) ? RETIRED_IMAGE_MODELS[slug].label : slug;
 }

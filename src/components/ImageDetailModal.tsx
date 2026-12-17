@@ -11,7 +11,7 @@ import { loadLineageTimeline, type LineageTimelineData } from '../lineage/loadLi
 import { isEditorReplayable, isGenerateReplayable } from '../lineage/replayLineageStep';
 import { useArchiveImage } from '../hooks/useImageArchive';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import { OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, isStoredImageModelSlug, getImageModelLabel, sanitizeImageModel, type StoredImageModelSlug } from '../utils/openaiModels';
+import { OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, QWEN_IMAGE_2_1_IMAGE_MODEL, QWEN_IMAGE_LAYERED_IMAGE_MODEL, getImageModelLabel, sanitizeImageModel } from '../utils/openaiModels';
 import ActualParametersPanel from './ActualParametersPanel';
 import CostSummaryPanel from './CostSummaryPanel';
 import { LocalImageRunCaption } from '../generate-session/LocalImageRunControls';
@@ -50,9 +50,8 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     const [lineageCollapsed, setLineageCollapsed] = useLocalStorage('archive_detail_lineage_collapsed', false);
 
     const dateStr = new Date(image.timestamp).toLocaleString();
-    const imageModel = isStoredImageModelSlug(image.model) ? image.model : OPENAI_IMAGE_MODEL;
-    const modelLabel = getImageModelLabel(imageModel);
-    const summaryParameters = getImageDetailSummary(imageModel, image);
+    const modelLabel = getImageModelLabel(image.model);
+    const summaryParameters = getImageDetailSummary(image);
     const actualParameterDetails = buildActualParameterDetails({
         actualParameters: image.actualParameters,
         requestedParameters: getRequestedArchiveParameters(image),
@@ -336,8 +335,8 @@ const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     );
 };
 
-function getImageDetailSummary(storedModel: StoredImageModelSlug, image: ArchiveImage) {
-    const model = sanitizeImageModel(storedModel);
+function getImageDetailSummary(image: ArchiveImage) {
+    const model = sanitizeImageModel(image.model);
     const size = getActualImageSize(image.actualParameters);
     const pixels = size?.match(/^(\d+)x(\d+)$/);
     const width = pixels ? Number(pixels[1]) : image.width;

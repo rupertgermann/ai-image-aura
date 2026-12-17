@@ -1303,7 +1303,7 @@ textarea.aura-input {
 .card-prompt,
 .card-tag,
 .card-date,
-.card-cost {
+.card-model {
     color: var(--color-muted);
     font-family: var(--font-suisse-intl-mono);
     font-size: var(--text-caption);
@@ -1321,15 +1321,19 @@ textarea.aura-input {
 }
 
 .card-meta {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--element-gap);
-    flex-wrap: wrap;
 }
 
-.card-date,
-.card-cost {
+.card-model {
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+}
+
+.card-date {
     display: flex;
     align-items: center;
     gap: 6px;

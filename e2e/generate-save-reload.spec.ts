@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { OPENAI_SUNBURST_IMAGE_MODEL, getImageModelLabel } from '../src/utils/openaiModels';
+import { OPENAI_IMAGE_MODEL, OPENAI_SUNBURST_IMAGE_MODEL, getImageModelLabel } from '../src/utils/openaiModels';
 
 const prompt = 'Four colored squares for the durable archive test';
 const model = OPENAI_SUNBURST_IMAGE_MODEL;
+const modelLabel = getImageModelLabel(model);
 const imageBase64 = readFileSync(new URL('./fixtures/four-colors.png', import.meta.url)).toString('base64');
 
 test('generated image survives Save to Archive and a full reload', async ({ page, context, baseURL }, testInfo) => {
@@ -34,20 +35,29 @@ test('generated image survives Save to Archive and a full reload', async ({ page
     const generated = page.getByRole('img', { name: 'Generated result', exact: true });
     await expect(generated).toBeVisible();
     await expect(generated).toHaveJSProperty('naturalWidth', 128);
+    await page.getByLabel('Image model', { exact: true }).selectOption(OPENAI_IMAGE_MODEL);
+    const summary = page.getByText(/^Generation details/);
+    await expect(summary).toContainText(modelLabel);
+    await summary.click();
+    await expect(page.getByText('API Cost', { exact: true })).toBeVisible();
+    await page.locator('.result-footer').screenshot({ path: testInfo.outputPath('generation-details.png') });
     await page.getByRole('button', { name: 'Save to Archive', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Saved to Archive', exact: true })).toBeDisabled();
     await navigation.getByRole('button', { name: 'Archive', exact: true }).click();
     await expect(page.getByRole('button', { name: `Open image: ${prompt}`, exact: true })).toHaveCount(1);
+    const card = page.getByRole('article').filter({ hasText: prompt });
+    await expect(card.getByText(modelLabel, { exact: true })).toBeVisible();
 
     await page.reload();
     await navigation.getByRole('button', { name: 'Archive', exact: true }).click();
     const archived = page.getByRole('button', { name: `Open image: ${prompt}`, exact: true });
     await expect(archived).toHaveCount(1);
+    await expect(card.getByText(modelLabel, { exact: true })).toBeVisible();
+    await card.screenshot({ path: testInfo.outputPath('archive-card.png') });
     await archived.click();
     const details = page.getByRole('dialog', { name: 'Image details' });
     await expect(details.locator('.prompt-container p')).toHaveText(prompt);
-    await expect(details.locator('.info-cell').filter({ hasText: 'MODEL' }).locator('span'))
-        .toHaveText(getImageModelLabel(OPENAI_SUNBURST_IMAGE_MODEL));
+    await expect(details.locator('.info-cell').filter({ hasText: 'MODEL' }).locator('span')).toHaveText(modelLabel);
     const restored = details.locator('.modal-image');
     await expect(restored).toBeVisible();
     await expect(restored).toHaveJSProperty('naturalWidth', 128);

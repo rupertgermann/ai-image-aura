@@ -3,7 +3,7 @@ import { Download, Trash2, Edit2, Clock, Star } from 'lucide-react';
 import { archiveStore } from '../archive/ArchiveStore';
 import type { ArchiveImageSummary } from '../db/types';
 import { downloadArchiveImage } from '../download/download';
-import { getApiCostSummaryLabel } from './CostSummaryPanel';
+import { getImageModelLabel } from '../utils/openaiModels';
 
 interface ImageCardProps {
     image: ArchiveImageSummary;
@@ -20,7 +20,6 @@ const ImageCard: React.FC<ImageCardProps> = ({
     image, onLoadError, onDelete, onEdit, onToggleFavorite, onClick, selected = false, onSelect
 }) => {
     const dateStr = new Date(image.timestamp).toLocaleDateString();
-    const costLabel = getApiCostSummaryLabel(image.costLedger);
 
     const card = React.useRef<HTMLButtonElement>(null);
     const [preview, setPreview] = React.useState<string | null>(null);
@@ -110,7 +109,7 @@ const ImageCard: React.FC<ImageCardProps> = ({
                 <button className="card-prompt" onClick={onClick} tabIndex={-1} title={image.prompt}>{image.prompt}</button>
                 <div className="card-meta">
                     <span className="card-tag">{image.quality.toUpperCase()}</span>
-                    {costLabel && <span className="card-cost">{costLabel}</span>}
+                    <span className="card-model">{getImageModelLabel(image.model)}</span>
                     <div className="card-date">
                         <Clock size={12} />
                         <span>{dateStr}</span>

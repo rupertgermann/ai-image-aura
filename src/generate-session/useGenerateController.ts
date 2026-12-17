@@ -33,6 +33,7 @@ export type { GenerateResultSlot };
 
 interface AutopilotPreview {
     previousImageUrl: string | null;
+    draft: GenerateDraft;
     lineageSource: GenerateLineageSource | null;
     iterations: AutopilotIteration[];
     bestIterationNumber: number | null;
@@ -335,7 +336,7 @@ export function useGenerateController({
     const currentBatch = useMemo<GenerateBatchSnapshot | null>(() => autopilotPreview ? {
         results: latestIteration ? [buildAutopilotResultSlot(latestIteration)] : [],
         references: null,
-        draft: null,
+        draft: latestIteration ? autopilotPreview.draft : batch?.draft ?? null,
         lineageSource: autopilotPreview.lineageSource,
     } : batch, [autopilotPreview, batch, latestIteration]);
     const currentBatchResults = currentBatch?.results ?? [];
@@ -594,6 +595,7 @@ export function useGenerateController({
         setCurrentPartialResult(null);
         setAutopilotPreview({
             previousImageUrl: currentResult,
+            draft,
             lineageSource: session.loadLineageSource(),
             iterations: [],
             bestIterationNumber: null,

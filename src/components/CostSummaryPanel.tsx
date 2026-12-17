@@ -1,4 +1,4 @@
-/* eslint-disable react-refresh/only-export-components -- Pure cost helpers are shared with other views. */
+/* eslint-disable react-refresh/only-export-components -- Workflow checks also use buildCostTotalRows. */
 import React from 'react';
 import type { ApiCostLedger, ApiCostLineItem } from '../db/types';
 import { calculateApiCostTotals, formatUsd } from '../costs/apiCost';
@@ -117,19 +117,6 @@ function CostTotalRow({
 
 export function hasApiCostLedger(ledger?: ApiCostLedger | null): ledger is ApiCostLedger {
     return Boolean(ledger && Array.isArray(ledger.items) && ledger.items.length > 0);
-}
-
-export function getApiCostSummaryLabel(ledger?: ApiCostLedger | null): string | null {
-    if (!hasApiCostLedger(ledger)) {
-        return null;
-    }
-
-    const totals = calculateApiCostTotals(ledger);
-    if (typeof totals.totalUsd === 'number') {
-        return formatUsd(totals.totalUsd);
-    }
-
-    return 'Cost unavailable';
 }
 
 function formatLineItemCost(item: ApiCostLineItem) {

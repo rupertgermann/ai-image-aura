@@ -106,6 +106,7 @@ test('Archive recovers orphan previews and opens an inline ancestor from image d
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Archive' }).click();
     await expect(page.getByText('3 of 3 images')).toBeVisible();
     await expect(page.getByRole('img', { name: 'Recovered image' })).toHaveJSProperty('naturalWidth', 96);
+    await expect(page.getByRole('article').filter({ hasText: 'Recovered image' })).toContainText('Unknown model');
     await expect(page.getByRole('img', { name: 'Old drawing' })).toHaveJSProperty('naturalWidth', 32);
     await page.getByRole('button', { name: 'Open image: New drawing' }).click();
     const dialog = page.getByRole('dialog', { name: 'Image details' });
