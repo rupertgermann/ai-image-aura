@@ -8,6 +8,8 @@ from pathlib import Path
 
 import single_frame_vae
 
+MINIMAX = "minimax-h3-image"
+
 
 @dataclass(frozen=True)
 class Weight:
@@ -44,7 +46,7 @@ def label(preset):
     return {
         "qwen": "Qwen Image 2.1 (base)", "turbo": "Qwen Image 2.1 (Turbo)",
         "klein": "FLUX.2 klein 4B", "flux-3-image-klein": "FLUX 3 Image Klein",
-        "krea-2-turbo": "Krea 2 Turbo", "minimax-h3-image": "MiniMax H3 Image",
+        "krea-2-turbo": "Krea 2 Turbo", MINIMAX: "MiniMax H3 Image (opt-in)",
         "moss-image-sft": "MOSS Image SFT", "z-image-turbo": "Z-Image Turbo",
         "qwen-image-layered": "Qwen Image Layered", "ideogram-4.6-dev": "Ideogram 4.6 Dev (native)",
     }.get(preset, preset)
@@ -68,13 +70,13 @@ def choose(screen, names, installed, incomplete):
                 if name in installed and name not in selected:
                     state = "- remove"
                 elif name in incomplete:
-                    state = "+ repair"
+                    state = "repair via CLI" if name == MINIMAX else "+ repair"
                 elif name in selected and name not in installed:
                     state = "+ install"
                 mark = "x" if name in selected else " "
                 row = f" [{mark}] {label(name):<28} {state}"
                 screen.addnstr(2 + i - first, 0, row, width - 1, curses.A_REVERSE if cursor == i else 0)
-            screen.addnstr(height - 2, 0, "Up/down: move   Space: toggle   a: all   n: none", width - 1)
+            screen.addnstr(height - 2, 0, "Up/down: move   Space: toggle   a/n: all/none except MiniMax", width - 1)
             screen.addnstr(height - 1, 0, "Enter: review   q/Esc: cancel", width - 1)
         key = screen.getch()
         if key in (27, ord("q")):
@@ -86,9 +88,9 @@ def choose(screen, names, installed, incomplete):
         elif key == ord(" "):
             selected ^= {names[cursor]}
         elif key == ord("a"):
-            selected = set(names)
+            selected.update(set(names) - {MINIMAX})
         elif key == ord("n"):
-            selected.clear()
+            selected.difference_update(set(names) - {MINIMAX})
         elif key in (10, 13, curses.KEY_ENTER):
             return selected
 
@@ -136,7 +138,9 @@ def manage(launcher, home):
     if selected is None:
         print("No changes.")
         return
-    added, removed = selected - ready, installed - selected
+    # Keeping an incomplete MiniMax installation must not trigger an implicit repair.
+    added = selected - ready - (installed & {MINIMAX})
+    removed = installed - selected
     if not added and not removed:
         print("No changes.")
         return
@@ -173,6 +177,8 @@ def manage(launcher, home):
         finally:
             lock.rmdir()
     print(f"Restart {launcher.name} serve, then select Test connection in Settings.")
+    if MINIMAX in added:
+        print(f"To serve MiniMax, explicitly include {MINIMAX} and confirm authorization again.")
 
 
 if __name__ == "__main__":

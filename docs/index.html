@@ -623,7 +623,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
             <tr data-tags="local edits">
               <td>MiniMax-H3-Image<span>Local · minimax-h3-image</span></td>
               <td data-label="Output">1K</td><td data-label="References">Up to 4</td><td data-label="Steps">6 fixed</td>
-              <td>Generate from text or combine ordered references in Generate and the Editor.</td>
+              <td>Off by default. Authorized users can <a href="https://github.com/rupertgermann/ai-image-aura#minimax-h3-image-opt-in">opt in to MiniMax</a> for generation and reference edits.</td>
             </tr>
             <tr data-tags="local edits">
               <td>Ideogram 4.6 dev<span>Local · ideogram-4.6-dev</span></td>
@@ -992,7 +992,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
       <div class="specs local-setup">
         <div class="reveal"><span class="mono">01 — Install</span><ul>
           <li>From the AURA checkout, run <code>scripts/local-image-server.sh setup</code> for the default pair. Qwen base and Turbo share one model ID.</li>
-          <li>For all nine IDs, complete the <a href="https://github.com/rupertgermann/ai-image-aura#download-more-local-image-models">Hugging Face setup</a> and run <code>scripts/local-image-server.sh download all</code>. Allow about 140 GB for weights, plus space for builds and screening models.</li>
+          <li>For the eight standard IDs, complete the <a href="https://github.com/rupertgermann/ai-image-aura#download-more-local-image-models">Hugging Face setup</a> and run <code>scripts/local-image-server.sh download all</code>. Allow about 90 GB for weights, plus space for builds and screening models. MiniMax requires separate authorization and explicit selection.</li>
         </ul></div>
         <div class="reveal"><span class="mono">02 — Connect</span><ul>
           <li>Run <code>scripts/local-image-server.sh serve</code>. In Settings → Local server, save <code>http://127.0.0.1:1234</code> and select <strong>Test connection</strong>.</li>
@@ -1003,7 +1003,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <li>Use Space to change the selection and Enter to review it. Confirming removals permanently deletes weights for the models you unchecked. Restart the server and test the connection again.</li>
         </ul></div>
         <a class="preview reveal" href="screens/Settings.jpg" title="Open full-size screenshot">
-          <img src="screens/Settings.jpg" loading="lazy" width="800" height="797" alt="Local server settings listing nine models, Ideogram runtime and supported operations, and instructions to manage downloads">
+          <img src="screens/Settings.jpg" loading="lazy" width="800" height="895" alt="Local server settings listing eight standard models, Ideogram capabilities, download instructions and the MiniMax opt-in notice">
         </a>
       </div>
 

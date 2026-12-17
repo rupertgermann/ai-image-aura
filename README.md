@@ -38,11 +38,11 @@ AURA supports **11 generators and one Editor-only model**. The reference column 
 | Krea 2 Turbo <br>`krea-2-turbo` | 1K | 0 | 8 | Text to image |
 | MOSS-Image-SFT <br>`moss-image-sft` | 1K | 0 | 20 | Plain text or [Layout JSON](docs/local-image-server.md#moss-layout-json) |
 | FLUX 3 Image Klein <br>`flux-3-image-klein` | 1K, 2K | 10 | 16 | Local prompt expansion, [bounding boxes](docs/local-image-server.md#flux-3-bounding-boxes), ordered edits and runtime-dependent masks |
-| MiniMax-H3-Image <br>`minimax-h3-image` | 1K | 4 | 6 fixed | Ordered reference edits |
+| MiniMax-H3-Image ([opt-in](#minimax-h3-image-opt-in)) <br>`minimax-h3-image` | 1K | 4 | 6 fixed | Ordered reference edits |
 | Ideogram 4.6 dev <br>`ideogram-4.6-dev` | Custom dimensions | Token budget | 12 | Screened generation, edits and [runtime-specific controls](docs/local-image-server.md#ideogram-captions-and-edits) |
 | Qwen-Image-Layered <br>`qwen-image-layered` | 2–8 RGBA layers | Editor only | 6 | Decompose a visible composition or one visible raster layer |
 
-OpenAI and Google require your own keys. Nano Banana Pro uses Google's `gemini-3-pro-image-preview`. The remaining nine models run on your [local server](docs/local-image-server.md#choose-a-preset). Availability depends on installed weights, runtime and operation. Check [local mask support](#local-painted-masks) before painting.
+OpenAI and Google require your own keys. Nano Banana Pro uses Google's `gemini-3-pro-image-preview`. The [local server](docs/local-image-server.md#choose-a-preset) supports eight standard models and an optional MiniMax route for authorized users. Availability depends on installed weights, runtime and operation. Check [local mask support](#local-painted-masks) before painting.
 
 #### Autopilot reasoning models
 
@@ -95,17 +95,16 @@ In **Settings → Local server**, enter `http://127.0.0.1:1234`, save and select
 
 Run these commands in a terminal from the AURA checkout on the server. **For a fresh installation**, follow steps 1–3 once, then use `scripts/local-image-server.sh download all`. This includes the default setup above. **To change an existing installation**, stop the launcher with Ctrl+C and run `scripts/local-image-server.sh manage`.
 
-**1. Choose your models and check access.** The full set needs about 140 GB of model weights at the default quantizations, plus space for builds, Python packages and Ideogram screening models. Shared files count once. For individual sizes and hardware details see the [preset table](docs/local-image-server.md#choose-a-preset).
+**1. Choose your models and check access.** The eight standard models need about 90 GB of model weights at the default quantizations, plus space for builds, Python packages and Ideogram screening models. Shared files count once. For individual sizes and hardware details see the [preset table](docs/local-image-server.md#choose-a-preset).
 
 Qwen Image 2.1, FLUX.2 klein, Z-Image-Turbo, MOSS-Image-SFT and Qwen-Image-Layered work without a Hugging Face account. For just these five, skip steps 2–3 and use the picker or run `scripts/local-image-server.sh download qwen turbo klein z-image-turbo moss-image-sft qwen-image-layered`.
 
-For the four additional models below, review each model’s terms. Sign in to Hugging Face in your browser and request access on the linked FLUX and Ideogram pages if prompted.
+For the three additional models below, review each model’s terms. Sign in to Hugging Face in your browser and request access on the linked FLUX and Ideogram pages if prompted.
 
 | Preset | Model and access |
 | --- | --- |
 | `krea-2-turbo` | [Krea 2 Turbo](https://huggingface.co/krea/Krea-2-Turbo) · [Q4 GGUF](https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f/TURBO) |
 | `flux-3-image-klein` | [FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) · account approval required |
-| `minimax-h3-image` | [MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) · three files totaling about 49 GB |
 | `ideogram-4.6-dev` | [Ideogram 4.6 Dev Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) · account approval required, native runtime with local screening |
 
 **2. Install the Hugging Face CLI and sign in.** On macOS with Homebrew, run the commands below. On other platforms, install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli), CMake and Python 3.12 for Ideogram, then run the two `hf auth` commands.
@@ -127,7 +126,7 @@ hf download ideogram-ai/Ideogram-4.6-dev-Comfy diffusion_models/ideogram_4.6_int
   --revision d93b2476272e07ca999f8931ed950b7d8691c2ac --dry-run
 ```
 
-**4. Install everything or pick models.** Wait for any other setup using the same `SD_HOME` to finish. To install all nine model IDs in one command, run:
+**4. Install the standard set or pick models.** Wait for any other setup using the same `SD_HOME` to finish. Run the following command for all eight standard model IDs. It skips MiniMax, even if its files are already installed.
 
 ```bash
 scripts/local-image-server.sh download all
@@ -145,15 +144,15 @@ scripts/local-image-server.sh manage
 | --- | --- |
 | ↑ / ↓ or `k` / `j` | Move between models |
 | Space | Tick a model to install it or untick an installed model to remove it |
-| `a` / `n` | Select all / clear all |
+| `a` / `n` | Select or clear the standard presets. Only Space changes MiniMax |
 | Enter | Review downloads and exact files to delete. Type `y` to apply |
 | Esc / `q` | Cancel without changes |
 
 The picker requires an interactive terminal and Python with `curses`. It recognizes files from previous installations. A checked row marked `+ repair` has a checkpoint but lacks a companion file or working runtime. Leave it selected and confirm to finish setup. Read the removal list carefully. Confirming permanently deletes the listed weights, including matching files directly under `~/sd-cpp/models` and files from the original download script. External symlink targets, files shared with retained presets, server builds, LoRAs and Ideogram’s Python and screening caches stay in place. If any requested installation fails, the picker skips all removals.
 
-For scripted installs, append preset names to `download`, for example `scripts/local-image-server.sh download flux-3-image-klein minimax-h3-image`. Without arguments, `download` still installs just the four models in the table. The launcher checks file sizes, reuses complete weights and installs the required server builds and companion files. If one preset fails, it tries the others, reports the successes and exits with a retry command for the failures. Resolve the cause and run that command. [Manual installation and model requirements](docs/local-image-server.md#choose-a-preset)
+For scripted installs, append preset names to `download`, for example `scripts/local-image-server.sh download flux-3-image-klein krea-2-turbo`. Without arguments, `download` installs just the three models in the table. The launcher checks file sizes, reuses complete weights and installs the required server builds and companion files. If one preset fails, it tries the others, reports the successes and exits with a retry command for the failures. Resolve the cause and run that command. [Manual installation and model requirements](docs/local-image-server.md#choose-a-preset)
 
-**5. Restart and verify.** Stop the previous launcher with Ctrl+C, then start it without preset names to expose all installed models.
+**5. Restart and verify.** Stop the previous launcher with Ctrl+C, then start it without preset names to expose installed standard models. This removes any previously advertised MiniMax route from the new launcher configuration and keeps existing files.
 
 ```bash
 scripts/local-image-server.sh serve
@@ -167,9 +166,15 @@ In a second terminal, check the model IDs. Adjust the port if you changed `SD_PO
 curl -fsS http://127.0.0.1:1234/v1/models | python3 -c 'import json, sys; print(*(m["id"] for m in json.load(sys.stdin)["data"]), sep="\n")'
 ```
 
-In **Settings → Local server**, select **Test connection**, then **Check model capabilities**. With the default pair, the three optional models and all four downloads installed, the server lists nine model IDs. For decomposition, open **Editor → Qwen-Image-Layered** and select **Decompose into layers**.
+In **Settings → Local server**, select **Test connection**, then **Check model capabilities**. With all standard models installed, the server lists eight model IDs. For decomposition, open **Editor → Qwen-Image-Layered** and select **Decompose into layers**.
 
 In **Generate** and **Editor → AI transform**, set **Steps** to a whole number from 1 to 100 or click **Recommended** to apply the model preset. Clear the field to use the server default. Higher values take longer and may reduce quality on Turbo models. Qwen-Image-Layered has its own Steps field. MiniMax-H3-Image uses a fixed six-step schedule. If native Ideogram still shows a fixed 12 steps after updating AURA, restart the local image server to load the updated adapter.
+
+### MiniMax-H3-Image opt-in
+
+MiniMax is off by default. AURA’s MIT license covers its code. The [MiniMax Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE) excludes the EU, UK, South Korea and US, including use and display of outputs. In Germany, obtain [written authorization from MiniMax](https://platform.minimax.io/console/license) covering your intended use before downloading, running or publishing results. Confirmation in AURA grants no rights.
+
+Authorized users can [install and start MiniMax explicitly](docs/local-image-server.md#minimax-h3-image-opt-in). The three weights add about 49 GB. Each launcher command requires separate confirmation. In **Settings → Local server**, select **Test connection**, review the terms and check the authorization box for this server and tab. Uncheck it to revoke access. For normal use, leave MiniMax disabled.
 
 ### Qwen Image 2.1 local server
 
@@ -323,7 +328,7 @@ Layered saves retain editable content and effects alongside a flattened preview.
 
 ### Settings
 
-See the [local server panel with all nine model IDs](docs/screens/Settings.jpg).
+See the [local server panel](docs/screens/Settings.jpg).
 
 - Local OpenAI API key storage in the browser
 - Local Google Gemini API key storage in the browser
