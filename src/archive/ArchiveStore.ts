@@ -9,8 +9,8 @@ export type SaveArchiveImageInput = Omit<ArchiveImage, 'id' | 'timestamp'> & {
     timestamp?: string;
 };
 
-export function summarizeImage({ id, prompt, timestamp, quality, favorite, costLedger }: ArchiveImageSummary): ArchiveImageSummary {
-    return { id, prompt, timestamp, quality, favorite, costLedger };
+export function summarizeImage({ id, prompt, timestamp, quality, favorite, model }: ArchiveImageSummary): ArchiveImageSummary {
+    return { id, prompt, timestamp, quality, favorite, model };
 }
 
 export interface ArchiveImageWrite {

@@ -2,12 +2,12 @@ import { ArchiveDatabase } from '../db/ArchiveDatabase';
 import type { ArchiveImage, ArchiveImageSummary, ArchiveLayerStack } from '../db/types';
 import { parseActualImageParameters } from '../db/actualImageParameters';
 import type { ArchiveMetadataRecord } from './ArchiveStore';
-import { OPENAI_IMAGE_MODEL } from '../utils/openaiModels';
 import { createDurableLayerStackMetadata } from './ArchiveAssets';
 import { parseStoredLayerStack } from './ArchiveLayerMetadata';
 import { sanitizeApiCostLedger } from '../costs/apiCost';
 
-type ArchiveImageRow = Omit<ArchiveImage, 'favorite' | 'references' | 'layerStack' | 'actualParameters' | 'costLedger'> & {
+type ArchiveImageRow = Omit<ArchiveImage, 'model' | 'favorite' | 'references' | 'layerStack' | 'actualParameters' | 'costLedger'> & {
+    model: string | null;
     favorite?: number | null;
     ref_ids?: string | null;
     layer_stack?: string | null;
@@ -65,7 +65,7 @@ export class SQLiteArchiveMetadataPort {
             record.aspectRatio,
             record.background,
             record.timestamp,
-            record.model || OPENAI_IMAGE_MODEL,
+            record.model || null,
             record.width ?? null,
             record.height ?? null,
             record.favorite ? 1 : null,
@@ -93,7 +93,7 @@ export class SQLiteArchiveMetadataPort {
 
     async listSummaries() {
         const rows = await this.db.sql<ArchiveSummaryRow & { has_inline_image: number }>`
-            SELECT id, prompt, quality, timestamp, favorite, cost_ledger, substr(url, 1, 5) = 'data:' AS has_inline_image
+            SELECT id, prompt, quality, timestamp, favorite, model, recovery_placeholder, substr(url, 1, 5) = 'data:' AS has_inline_image
             FROM images ORDER BY timestamp DESC
         `;
         return rows.map((row) => ({
@@ -114,7 +114,7 @@ export class SQLiteArchiveMetadataPort {
     }
 }
 
-type ArchiveSummaryRow = Pick<ArchiveImageRow, 'id' | 'prompt' | 'quality' | 'timestamp' | 'favorite' | 'cost_ledger'>;
+type ArchiveSummaryRow = Pick<ArchiveImageRow, keyof ArchiveImageSummary | 'recovery_placeholder'>;
 
 function toArchiveSummary(row: ArchiveSummaryRow): ArchiveImageSummary {
     return {
@@ -123,7 +123,8 @@ function toArchiveSummary(row: ArchiveSummaryRow): ArchiveImageSummary {
         quality: row.quality,
         timestamp: row.timestamp,
         favorite: parseFavorite(row.favorite),
-        costLedger: parseCostLedger(row.cost_ledger),
+        // Older recovery placeholders stored the default model despite having no generation metadata.
+        model: row.recovery_placeholder ? undefined : row.model ?? undefined,
     };
 }
 
@@ -134,7 +135,7 @@ function toArchiveMetadataRecord(row: ArchiveImageRow): ArchiveMetadataRecord {
         recoveryPlaceholder: row.recovery_placeholder === 1,
         aspectRatio: row.aspectRatio,
         background: row.background,
-        model: row.model,
+        costLedger: parseCostLedger(row.cost_ledger),
         width: optionalNumber(row.width),
         height: optionalNumber(row.height),
         style: row.style,

@@ -63,7 +63,7 @@ export interface ArchiveImage {
     layerStack?: ArchiveLayerStack;
 }
 
-export type ArchiveImageSummary = Pick<ArchiveImage, 'id' | 'prompt' | 'timestamp' | 'quality' | 'favorite' | 'costLedger'>;
+export type ArchiveImageSummary = Pick<ArchiveImage, 'id' | 'prompt' | 'timestamp' | 'quality' | 'favorite' | 'model'>;
 
 export type ArchiveRasterLayerKind = 'base' | 'uploaded' | 'ai-result';
 

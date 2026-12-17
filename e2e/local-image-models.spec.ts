@@ -815,6 +815,7 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
     await expect(page.getByText('The local output filter rejected slot two.', { exact: true })).toBeVisible();
     const third = page.locator('.result-slot-card').filter({ has: page.getByRole('img', { name: 'Generated result 3', exact: true }) });
     await expect(third.getByRole('img')).toHaveJSProperty('naturalHeight', 750);
+    await expect(third.getByText(/^Generation details/)).toContainText('Ideogram 4.6 dev');
     await third.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(third.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
     expect(edits).toEqual([{
@@ -827,7 +828,7 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
 
     const failedSlot = page.locator('.result-slot-card').filter({ hasText: 'The local output filter rejected slot two.' });
     const expectFailedSeed = async () => {
-        await failedSlot.getByText('Generation details', { exact: true }).click();
+        await failedSlot.getByText(/^Generation details/).click();
         const seedRow = failedSlot.locator('.actual-parameter-row').filter({ has: page.getByText('Seed', { exact: true }) });
         await expect(seedRow.getByText('42', { exact: true })).toBeVisible();
     };

@@ -45,6 +45,7 @@ import {
     MOSS_IMAGE_SFT_IMAGE_MODEL,
     LOCAL_PROVIDER,
     LOCAL_REASONING_MODEL,
+    getImageModelLabel,
     getProviderLabel,
     resolveImageModelConfig,
     resolveReasoningModelConfig,
@@ -375,6 +376,11 @@ const GenerateView: React.FC<GenerateViewProps> = ({
             requestedParameters,
         })
         : null;
+    const generationSummary = [
+        'Generation details',
+        getImageModelLabel(currentRunDraft?.model),
+        singleResultActualDetails?.elapsedLabel,
+    ].filter(Boolean).join(' · ');
     const updateImageModelControl = (controlId: ImageModelControlId, value: string) => {
         updateDraft({
             [activeModelDraftKey]: {
@@ -831,16 +837,17 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                         {result.status === 'success' ? (
                                             <>
                                                 <img src={result.imageUrl} alt={`Generated result ${result.slotIndex + 1}`} className="result-slot-image" />
-                                                <details className="batch-result-details"><summary>Generation details</summary>
-                                                <ActualParametersPanel
-                                                    compact
-                                                    details={buildActualParameterDetails({
-                                                        actualParameters: result.actualParameters,
-                                                        requestedParameters,
-                                                    })}
-                                                />
-                                                {renderLocalCaption(result)}
-                                                <CostSummaryPanel compact ledger={result.costLedger} />
+                                                <details className="batch-result-details">
+                                                    <summary>{generationSummary}</summary>
+                                                    <ActualParametersPanel
+                                                        compact
+                                                        details={buildActualParameterDetails({
+                                                            actualParameters: result.actualParameters,
+                                                            requestedParameters,
+                                                        })}
+                                                    />
+                                                    {renderLocalCaption(result)}
+                                                    <CostSummaryPanel compact ledger={result.costLedger} />
                                                 </details>
                                                 <div className="result-slot-actions">
                                                     <button
@@ -871,7 +878,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                                                 </div>
                                                 {result.actualParameters?.localRun && (
                                                     <details className="batch-result-details">
-                                                        <summary>Generation details</summary>
+                                                        <summary>{generationSummary}</summary>
                                                         <ActualParametersPanel compact details={buildActualParameterDetails({
                                                             actualParameters: result.actualParameters,
                                                             requestedParameters,
@@ -931,7 +938,7 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             </div>
                             <div className="result-footer">
                                 <details className="result-details">
-                                    <summary>Generation details{singleResultActualDetails?.elapsedLabel ? ` · ${singleResultActualDetails.elapsedLabel}` : ''}</summary>
+                                    <summary>{generationSummary}</summary>
                                     {singleResultActualDetails && <ActualParametersPanel details={singleResultActualDetails} />}
                                     {singleResultSlot && renderLocalCaption(singleResultSlot)}
                                     <CostSummaryPanel ledger={singleResultSlot?.costLedger} />
