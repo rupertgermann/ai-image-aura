@@ -26,6 +26,7 @@ import { getLocalPromptMode, withFluxImageBoxes } from '../generate-session/loca
 import { canSelectLocalImageModel, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import { validSamplingSteps, type LocalImageRun } from '../local-images/LocalImageRun';
 import {
+    buildImageModelArchiveFields,
     buildImageModelGenerateReferenceRunPlan,
     coerceImageModelControlValue,
     getImageModelGenerateControls,
@@ -41,6 +42,7 @@ import {
     isNewLocalImageModelSlug,
     FLUX_3_IMAGE_KLEIN_IMAGE_MODEL,
     IDEOGRAM_4_6_DEV_IMAGE_MODEL,
+    MOSS_IMAGE_SFT_IMAGE_MODEL,
     LOCAL_PROVIDER,
     LOCAL_REASONING_MODEL,
     getProviderLabel,
@@ -574,7 +576,8 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                     <div className="options-grid">
                         <div className="image-model-options-grid">
                             {getImageModelGenerateControls(model).filter(({ id }) =>
-                                (!isAutopilotMode || id !== 'batchSize') && (model !== IDEOGRAM_4_6_DEV_IMAGE_MODEL || id !== 'aspectRatio'),
+                                (!isAutopilotMode || id !== 'batchSize') && (id !== 'aspectRatio'
+                                    || (model !== IDEOGRAM_4_6_DEV_IMAGE_MODEL && !(model === MOSS_IMAGE_SFT_IMAGE_MODEL && structuredPrompt))),
                             ).map((control) => (
                                 <div className="option-group" key={control.id}>
                                     <label>{control.label}</label>
@@ -612,7 +615,15 @@ const GenerateView: React.FC<GenerateViewProps> = ({
                             hasReferences={referenceRunPlan.providerReferenceImages.length > 0}
                             sourceDimensions={referenceSizes[referencePreviews[0]]}
                             fluxBoxesText={draft.localFluxBoxes}
-                            onChange={(localOptions) => updateDraft({ localOptions })}
+                            onChange={(localOptions) => {
+                                if (model === MOSS_IMAGE_SFT_IMAGE_MODEL && localOptions.promptMode && localOptions.promptMode !== promptMode) {
+                                    const { width, height } = buildImageModelArchiveFields(model, activeModelControls);
+                                    localOptions = localOptions.promptMode === 'json'
+                                        ? { ...localOptions, width, height }
+                                        : { promptMode: 'plain', steps: localOptions.steps };
+                                }
+                                updateDraft({ localOptions });
+                            }}
                             onFluxBoxesChange={(localFluxBoxes) => updateDraft({ localFluxBoxes })}
                         />
                         {!structuredPrompt && <details className="style-options">

@@ -36,6 +36,7 @@ TE_QUANT="${TE_QUANT:-Q4_K_M}"
 # Upstream b167b94 changes the Qwen 2.1 schedule and breaks Turbo's max_shift override.
 LEGACY_REF=88411ef1e0688ff2df1010aeeb5d92b2d8cea2be
 NEW_REF=1f843098c1f25f432846aa7e4fc11011b53ff51c
+MOSS_BUILD="$NEW_REF-moss-layout-v1"
 OLD_PRESETS=(qwen turbo klein)
 NEW_PRESETS=(z-image-turbo krea-2-turbo moss-image-sft flux-3-image-klein qwen-image-layered ideogram-4.6-dev)
 STANDARD_PRESETS=("${OLD_PRESETS[@]}" "${NEW_PRESETS[@]}")
@@ -78,6 +79,14 @@ revision() {
         flux-3-image-klein|moss-image-sft|minimax-h3-image|ideogram-4.6-dev) echo "${SD_CPP_NEW_REF:-$NEW_REF}" ;;
         *) echo "${SD_CPP_REF:-$LEGACY_REF}" ;;
     esac
+}
+
+runtime_revision() {
+    local ref
+    ref="$(revision "$1")"
+    if [[ "$1" == moss-image-sft && "$ref" == "$NEW_REF" ]]; then echo "$MOSS_BUILD"
+    else echo "$ref"
+    fi
 }
 
 # Fields are option, local filename, download source, bytes and source revision.
@@ -160,9 +169,10 @@ weight_path() {
 
 get_binary() {
     local ref legacy binary
-    ref="$(revision "$1")"
+    ref="$(runtime_revision "$1")"
     binary="$SD_HOME/builds/$ref/$BACKEND/bin/sd-server"
     if [[ -x "$binary" ]]; then echo "$binary"; return; fi
+    [[ "$ref" != "$MOSS_BUILD" ]] || return 1
     legacy="$SD_HOME/stable-diffusion.cpp/build"
     [[ -x "$legacy/bin/sd-server" ]] || return 1
     [[ "$("$legacy/bin/sd-server" --version 2>/dev/null)" == *"commit ${ref:0:7}"* ]] || return 1
@@ -185,7 +195,7 @@ ideogram_runtime() {
 preset_error() {
     local option file url bytes rev
     if [[ "$1" != ideogram-bf16 && "$1" != ideogram-nf4 ]]; then
-        get_binary "$1" >/dev/null || { echo "sd-server $(revision "$1") ($BACKEND) is missing"; return; }
+        get_binary "$1" >/dev/null || { echo "sd-server $(runtime_revision "$1") ($BACKEND) is missing"; return; }
     fi
     while IFS='|' read -r option file url bytes rev; do
         weight_path "$file" "$rev" "$bytes" >/dev/null || { echo "missing or incomplete $MODELS/$file"; return; }
@@ -310,14 +320,13 @@ PY
             return ;;
     esac
     printf '{"runtime":"%s","runtimeRevision":"%s","weightRevision":"%s","ready":true}' \
-        "$runtime" "$(revision "$1")" "$(weight_revision "$@")"
+        "$runtime" "$(runtime_revision "$1")" "$(weight_revision "$@")"
 }
 
 build_sd_server() (
-    local ref="$1" root src dir stage flags=()
-    root="$SD_HOME/builds/$ref"
-    src="$root/source"
-    dir="$root/$BACKEND"
+    local ref="${1%%-*}" src dir stage flags=()
+    src="$SD_HOME/builds/$ref/source"
+    dir="$SD_HOME/builds/$1/$BACKEND"
     mkdir -p "$dir/bin"
     need git; need cmake
     if [[ ! -d "$src/.git" ]]; then
@@ -334,7 +343,13 @@ build_sd_server() (
     esac
     stage="$(mktemp -d "$dir/.build.XXXXXX")"
     trap 'rm -rf "$stage"' EXIT
-    log "building sd-server $ref ($BACKEND)"
+    log "building sd-server $1 ($BACKEND)"
+    if [[ "$1" == "$MOSS_BUILD" ]]; then
+        # Keep the checkout and binary shared by FLUX 3 and Ideogram untouched.
+        cp -R "$src" "$stage/source"
+        src="$stage/source"
+        git -C "$src" apply "$SCRIPT_DIR/moss-layout.patch"
+    fi
     cmake -S "$src" -B "$stage" -DCMAKE_BUILD_TYPE=Release -DSD_SERVER_BUILD_FRONTEND=OFF "${flags[@]+"${flags[@]}"}"
     cmake --build "$stage" --config Release --parallel "${SD_BUILD_JOBS:-4}" --target sd-server
     [[ -x "$stage/bin/sd-server" ]] || die "build finished without sd-server"
@@ -464,7 +479,7 @@ cmd_setup() (
             "$SCRIPT_DIR/ideogram-local/setup.sh" --cache-dir "$IDEOGRAM_CACHE" --runtime "$runtime"
             continue
         fi
-        rev="$(revision "$preset")"
+        rev="$(runtime_revision "$preset")"
         if binary="$(get_binary "$preset")" && [[ "${REBUILD:-0}" != 1 ]]; then
             log "have $binary"
         elif [[ "$built" != *" $rev "* ]]; then
