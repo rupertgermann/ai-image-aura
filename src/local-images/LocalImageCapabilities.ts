@@ -62,6 +62,21 @@ export async function testLocalServerConnection(url: string, fetchImpl: typeof f
     return { status: 'connected', modelIds: result.entries.map(({ id }) => id) };
 }
 
+const miniMaxAccessKey = 'aura_minimax_authorized_server';
+
+export function miniMaxEnabled(url: string) {
+    try {
+        return sessionStorage.getItem(miniMaxAccessKey) === url.replace(/\/+$/, '');
+    } catch {
+        return false;
+    }
+}
+
+export function setMiniMaxEnabled(url: string, enabled: boolean) {
+    if (enabled) sessionStorage.setItem(miniMaxAccessKey, url.replace(/\/+$/, ''));
+    else sessionStorage.removeItem(miniMaxAccessKey);
+}
+
 export async function discoverLocalImageModels(url: string, fetchImpl: typeof fetch = fetch): Promise<LocalImageModelsResult> {
     const server = await inspectLocalImageServer(url, fetchImpl);
     if (server.status !== 'connected') return server;
@@ -74,10 +89,15 @@ export async function discoverLocalImageModels(url: string, fetchImpl: typeof fe
     for (const route of server.adapters) models.set(route.id, route);
     const modelIds = server.entries.map(({ id }) => id);
     for (const id of models.keys()) if (!modelIds.includes(id)) modelIds.push(id);
+    // Keep the reported ID for Settings, but exclude the route from all pickers until authorized.
+    if (models.has(MINIMAX_H3_IMAGE_MODEL) && !miniMaxEnabled(url)) models.delete(MINIMAX_H3_IMAGE_MODEL);
     return { status: 'connected', modelIds, models: [...models.values()] };
 }
 
 export async function discoverLocalImageModel(url: string, model: LocalImageModelSlug, fetchImpl: typeof fetch = fetch): Promise<LocalImageModelRoute | null> {
+    if (model === MINIMAX_H3_IMAGE_MODEL && !miniMaxEnabled(url)) {
+        throw new Error('MiniMax-H3-Image is disabled. Test the connection and confirm authorization in Settings → Local server.');
+    }
     const result = await discoverLocalImageModels(url, fetchImpl);
     if (result.status === 'unreachable') throw new Error(`Could not reach the local image server at ${result.url}.`);
     if (result.status === 'http-error') throw new Error(`The local image server returned HTTP ${result.httpStatus} for /v1/models. Check the URL in Settings.`);

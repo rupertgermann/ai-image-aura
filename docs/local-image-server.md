@@ -4,7 +4,7 @@ Run `scripts/local-image-server.sh` from the AURA checkout. You need Bash, Git, 
 
 ## Install and connect
 
-For all nine model IDs, complete the [Hugging Face setup](../README.md#download-more-local-image-models) and run `scripts/local-image-server.sh download all`. To add or remove individual models, stop the server and run `scripts/local-image-server.sh manage`. Use the arrow keys and Space, then Enter to review and `y` to confirm. Unchecking a model marks its weights for permanent deletion. The list includes both Qwen checkpoints and native Ideogram. The BF16 and NF4 runtimes are separate, so an installed alternative can still appear after you remove native Ideogram.
+For all eight standard model IDs (about 90 GB of weights), complete the [Hugging Face setup](../README.md#download-more-local-image-models) and run `scripts/local-image-server.sh download all`. To add or remove individual models, stop the server and run `scripts/local-image-server.sh manage`. Use the arrow keys and Space, then Enter to review and `y` to confirm. Unchecking a model marks its weights for permanent deletion. The list includes both Qwen checkpoints and native Ideogram. The BF16 and NF4 runtimes are separate, so an installed alternative can still appear after you remove native Ideogram.
 
 For the default pair only, run the following commands.
 
@@ -13,7 +13,7 @@ scripts/local-image-server.sh setup
 scripts/local-image-server.sh serve
 ```
 
-Bare `setup` prepares Qwen Image 2.1 base, Qwen Image 2.1 Turbo, and FLUX.2 klein 4B. Bare `serve` lists the installed routes that have the expected binary and complete weights. It prefers Qwen Turbo when both Qwen checkpoints are installed. Set `QWEN_VARIANT=qwen` before `serve` to use the base checkpoint. Both checkpoints use the model ID `qwen-image-2.1`.
+Bare `setup` prepares Qwen Image 2.1 base, Qwen Image 2.1 Turbo, and FLUX.2 klein 4B. Bare `serve` lists installed standard routes with the expected binary and complete weights. It skips MiniMax even when the weights are already installed. It prefers Qwen Turbo when both Qwen checkpoints are installed. Set `QWEN_VARIANT=qwen` before `serve` to use the base checkpoint. Both checkpoints use the model ID `qwen-image-2.1`.
 
 1. Open AURA and go to **Settings → Local server**.
 2. Enter `http://127.0.0.1:1234`, choose **Save**, and select **Test connection**.
@@ -53,7 +53,7 @@ The sizes in the table are decimal GB for the named model and its companion file
 | `krea-2-turbo` | Generate and Autopilot from text | `Krea-2-Turbo-Q4_K_M.gguf`, `Qwen3VL-4B-Instruct-Q4_K_M.gguf`, `wan_2.1_vae.safetensors` | 10.0 GB |
 | `moss-image-sft` | Generate from text or layout JSON, Autopilot from text | `MOSS-Image-SFT-Q4_K.gguf`, `Qwen3.5-9B-Q4_K_M.gguf`, `moss-qwen35-tokenizer.json`, `flux2-vae.safetensors` | 9.4 GB |
 | `flux-3-image-klein` | Generate, Autopilot and Editor with ordered references | `flux-3-image-klein.safetensors`, `Qwen3VL-4B-Instruct-Q4_K_M.gguf`, `flux2-vae.safetensors` | 13.9 GB |
-| `minimax-h3-image` | Generate, Autopilot and Editor with ordered references | `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` with vision weights, `minimax_h3_image_vae_fp16.safetensors` | 49.3 GB |
+| `minimax-h3-image` ([opt-in](#minimax-h3-image-opt-in)) | Generate, Autopilot and Editor with ordered references | `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` with vision weights, `minimax_h3_image_vae_fp16.safetensors` | 49.3 GB |
 | `qwen-image-layered` | Editor decomposition with editable RGBA outputs | `qwen-image-layered-Q4_K_M.gguf`, `qwen_image_layered_vae.safetensors`, `Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf` | 17.8 GB |
 | `ideogram-4.6-dev` | Local screened native generation and reference edits | `ideogram_4.6_int8_convrot.safetensors`, `Qwen3VL-8B-Instruct-Q4_K_M.gguf`, `flux2-vae.safetensors`, local screeners | 18.3 GB |
 | `ideogram-bf16`, `ideogram-nf4` → `ideogram-4.6-dev` | Screened generation, reference edits, Magic Prompt, and Snapback. BF16 also supports image LoRAs. | Publisher BF16 or NF4 snapshot with Magic Prompt and the adapter's local screening models | 41.3 GB BF16 or 17.6 GB NF4 |
@@ -62,13 +62,33 @@ Z-Image-Turbo, MOSS-Image-SFT, and Qwen-Image-Layered publish under Apache 2.0. 
 
 ### Install Krea, FLUX 3, or MiniMax weights
 
-For automatic installation, follow [Download more local image models](../README.md#download-more-local-image-models). After checking access, run `scripts/local-image-server.sh download` for Krea, FLUX 3, MiniMax and native Ideogram, or append individual preset names. This command uses your local `hf` login for the pinned checkpoints. The existing `setup` command still supports manually supplied checkpoints.
+For automatic installation, follow [Download more local image models](../README.md#download-more-local-image-models). After checking access, run `scripts/local-image-server.sh download` for Krea, FLUX 3 and native Ideogram, or append individual preset names. This command uses your local `hf` login for the pinned checkpoints. The existing `setup` command still supports manually supplied checkpoints.
 
 For manual installation, create the `models` directory in your chosen `SD_HOME`, or use `~/sd-cpp/models` with the default install. Copy or link the named authorized checkpoint there before running `setup` for that preset. The launcher checks complete file sizes. Use the exact source revision below. `hf auth login` and `hf download` run in your terminal if Hugging Face requires sign-in. Keep the token in Hugging Face's local credential store.
 
 - **Krea 2 Turbo.** Review the gated upstream model terms and obtain `TURBO/Krea-2-Turbo-Q4_K_M.gguf` from the revision `9721c3e` of the quantized checkpoint. Copy it to `Krea-2-Turbo-Q4_K_M.gguf` under the models directory. The Community License covers commercial use below its revenue threshold and sets conditions for distribution and content filtering. For single-user local use, review the prompt before each run and the generated image before you save or share it. For automated use, set up appropriate filtering for the deployment. Validate your filtering before serving the route to others. [Publisher access](https://huggingface.co/krea/Krea-2-Turbo) · [Q4_K_M file](https://huggingface.co/realrebelai/KREA-2_GGUFs/tree/9721c3ec932c43dff6dbb5793a816d9ad105277f/TURBO) · [Community License, sections 2–4](https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/assets/hf_samples/LICENSE.pdf)
 - **FLUX 3 Image Klein.** Accept the FLUX Kommunity License for the distilled checkpoint. Download `model.safetensors` from `3b767ff9b5261d71645e2ec49d87d298d955238d` and place it in the models directory as `flux-3-image-klein.safetensors`. `setup flux-3-image-klein` reuses the FLUX.2 VAE if present. Select a local vision model in AURA to expand prompts and ordered references for FLUX 3 without a hosted service. [Publisher access and license](https://huggingface.co/black-forest-labs/flux-3-image-klein) · [Prompt upsampling](https://github.com/black-forest-labs/flux-3-image-klein/blob/bfc8889a4497f846416f253a3972a1941ac698b9/README.md#prompt-upsampling)
-- **MiniMax-H3-Image.** Supply `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors`, and `minimax_h3_image_vae_fp16.safetensors` from revision `bacff39` of the Comfy-Org checkpoint. Licensing and deployment decisions are tracked in #227. [Weight files](https://huggingface.co/Comfy-Org/MiniMax-H3-Image/tree/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2) · [Issue #227](https://github.com/rupertgermann/ai-image-aura/issues/227)
+
+### MiniMax-H3-Image opt-in
+
+AURA’s code is MIT-licensed. MiniMax weights and outputs have [separate terms](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE). The Community License excludes the EU, UK, South Korea and US, including use and display of outputs. In Germany, [request written authorization](https://platform.minimax.io/console/license) covering your intended use before proceeding. Check the grant’s requirements for safeguards, reporting, distribution and downstream users. Neither Hugging Face access nor a confirmation in AURA grants permission.
+
+`download`, `download all` and bare `serve` skip MiniMax. Restart a previously running launcher with bare `serve` to remove the route. Existing weights stay on disk. In `manage`, the bulk keys `a` and `n` leave the MiniMax selection alone. Use Space on its row to install or mark it for removal. The picker skips automatic repair of partial MiniMax installations.
+
+Only if authorized, use these commands to install or repair the weights and then serve MiniMax alongside the default pair. The explicit list determines which routes the launcher exposes.
+
+```sh
+scripts/local-image-server.sh download minimax-h3-image
+scripts/local-image-server.sh serve turbo klein minimax-h3-image
+```
+
+For each explicit MiniMax `download`, `setup`, `serve`, `start` or `test`, review the notice and type `AUTHORIZED` in the terminal if the conditions are met. Empty input, other answers and non-interactive calls leave MiniMax disabled. Opting in once does not enable automatic starts.
+
+In **Settings → Local server**, select **Test connection**. If the server reports MiniMax, review the terms and check the authorization box to enable it for that URL in the current tab. This also applies to older or independently managed servers. The selection survives a reload. Uncheck the box to block new requests, even if the server is offline. This does not stop a running server or cancel an existing job.
+
+Run `python3 -B scripts/verify-minimax.py` to exercise the launcher with disposable placeholder files, simulated downloads and a stub server. No MiniMax model or provider account is needed.
+
+For manual setup, supply `minimax_h3_image_pruned_int8_convrot.safetensors`, `qwen3vl_32b_minimax_h3_int8_convrot.safetensors`, and `minimax_h3_image_vae_fp16.safetensors` from revision `bacff39` of the Comfy-Org checkpoint. Licensing and deployment decisions are tracked in #227. [Weight files](https://huggingface.co/Comfy-Org/MiniMax-H3-Image/tree/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2) · [Issue #227](https://github.com/rupertgermann/ai-image-aura/issues/227)
 
 ### Install a screened Ideogram runtime
 

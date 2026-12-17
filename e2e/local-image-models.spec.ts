@@ -212,6 +212,45 @@ function pngSize(base64: string) {
     return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
+test('MiniMax authorization is limited to the selected local server', async ({ context, page, baseURL }, testInfo) => {
+    const unexpected = await routeLocalDiscovery(context, baseURL);
+    const otherOrigin = 'http://127.0.0.1:6124';
+    let offline = false;
+    await page.route(`${otherOrigin}/v1/models`, route => offline ? route.abort() : route.fulfill({ headers: cors, json: {
+        data: [{ id: MINIMAX_H3_IMAGE_MODEL, meta: { llamaswap: { aura_model: { ...nativeRuntime, ready: true } } } }],
+    } }));
+    await page.route(`${otherOrigin}/aura/v1/capabilities`, route => route.fulfill({ status: 404, headers: cors }));
+    const settings = await configureImageServer(page);
+    const connect = settings.getByRole('button', { name: 'Test connection', exact: true });
+    const optIn = settings.getByRole('checkbox', { name: /authorized to use MiniMax/ });
+    await connect.click();
+    await expect(settings.getByRole('link', { name: 'Community License' })).toBeVisible();
+    await expect(settings.getByRole('link', { name: 'Request authorization' })).toBeVisible();
+    await settings.screenshot({ path: testInfo.outputPath('minimax-opt-in.png') });
+    await optIn.check();
+    await expect(optIn).toBeChecked();
+    await settings.getByLabel('Server URL', { exact: true }).fill(otherOrigin);
+    await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await connect.click();
+    await expect(optIn).toBeVisible();
+    await expect(optIn).not.toBeChecked();
+    await expect(settings.getByLabel('Check model capabilities', { exact: true })).toHaveCount(0);
+    await optIn.check();
+    await expect(optIn).toBeEnabled();
+    offline = true;
+    await connect.click();
+    await expect(settings.getByText(/Could not reach the local server/)).toBeVisible();
+    await expect(optIn).toBeChecked();
+    await optIn.click(); // Revoking offline removes the control until the next successful discovery.
+    await expect(optIn).toBeHidden();
+    await expect(connect).toBeEnabled();
+    offline = false;
+    await connect.click();
+    await expect(optIn).toBeVisible();
+    await expect(optIn).not.toBeChecked();
+    expect(unexpected).toEqual([]);
+});
+
 test('Settings discovers local operations and prompt-only models keep references for MiniMax', async ({ context, page, baseURL }, testInfo) => {
     let kreaReady = false;
     const unexpected = await routeLocalDiscovery(context, baseURL, { kreaReady: () => kreaReady });
@@ -231,6 +270,14 @@ test('Settings discovers local operations and prompt-only models keep references
     const connect = settings.getByRole('button', { name: 'Test connection', exact: true });
     await connect.click();
     const picker = settings.getByLabel('Check model capabilities', { exact: true });
+    const optIn = settings.getByRole('checkbox', { name: /authorized to use MiniMax/ });
+    await expect(optIn).not.toBeChecked();
+    await expect(picker.locator(`option[value="${MINIMAX_H3_IMAGE_MODEL}"]`)).toHaveCount(0);
+    await openView(page, 'Generate');
+    await expect(page.getByLabel('Image model', { exact: true }).locator(`option[value="${MINIMAX_H3_IMAGE_MODEL}"]`)).toHaveCount(0);
+    await openView(page, 'Settings');
+    await connect.click();
+    await optIn.check();
     for (const id of [...nativeModels, IDEOGRAM_4_6_DEV_IMAGE_MODEL]) {
         await expect(picker.locator(`option[value="${id}"]`)).toHaveCount(1);
     }
@@ -295,6 +342,15 @@ test('Settings discovers local operations and prompt-only models keep references
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();
     expect(edits).toEqual([edits[0], edits[0]]);
     expect(unexpected).toEqual([]);
+    await openView(page, 'Settings');
+    await connect.click();
+    await expect(optIn).toBeChecked();
+    await optIn.uncheck();
+    await expect(optIn).not.toBeChecked();
+    await openView(page, 'Generate');
+    await expect(page.getByText(/MiniMax-H3-Image is disabled/)).toBeVisible();
+    await expect(generate).toBeDisabled();
+    expect(edits).toHaveLength(2);
     await attachRequests(testInfo, { generations, edits });
 });
 
@@ -722,7 +778,9 @@ test('Ideogram gates adapter controls and replays the saved caption, seed and Lo
 test('MiniMax Editor puts its target and context before reordered references and replays those exact inputs', async ({ context, page, baseURL }, testInfo) => {
     const unexpected = await routeLocalDiscovery(context, baseURL);
     const edits: Awaited<ReturnType<typeof readEditRequest>>[] = [];
-    await configureImageServer(page);
+    const settings = await configureImageServer(page);
+    await settings.getByRole('button', { name: 'Test connection', exact: true }).click();
+    await settings.getByRole('checkbox', { name: /authorized to use MiniMax/ }).check();
     const composition = await makePng(page, { width: 160, height: 128, color: '#503090' });
     const target = await makePng(page, { width: 96, height: 64, color: '#b02020' });
     const left = await makePng(page, { width: 32, height: 48, color: '#208000' });

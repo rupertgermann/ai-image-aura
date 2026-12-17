@@ -6,9 +6,9 @@ import { normalizeLocalServerUrl } from '../app/providerKeys';
 import { isPreferredLocalFlux, useLocalImageModelRoute } from '../app/useLocalImageModels';
 import { normalizeLocalReasoningBaseUrl, parseLocalReasoningConfig, type LocalReasoningConfig } from '../autopilot/localReasoningConfig';
 import { testLocalReasoningConnection, type LocalReasoningCatalog } from '../autopilot/localReasoningModels';
-import { discoverLocalImageModels, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
+import { discoverLocalImageModels, miniMaxEnabled, setMiniMaxEnabled, type LocalImageModelRoute } from '../local-images/LocalImageCapabilities';
 import type { CompletionNotificationReadiness } from '../app/CompletionNotificationPort';
-import { getImageModelLabel, isLocalImageModelSlug, type LocalImageModelSlug } from '../utils/openaiModels';
+import { getImageModelLabel, isLocalImageModelSlug, MINIMAX_H3_IMAGE_MODEL, type LocalImageModelSlug } from '../utils/openaiModels';
 
 interface SettingsViewProps {
     onOpenGenerate: () => void;
@@ -255,6 +255,19 @@ interface LocalServerSectionProps {
     testConnection?: SettingsViewProps['testLocalImageConnection'];
 }
 
+function MiniMaxTerms() {
+    return (
+        <p className="section-desc">
+            MiniMax-H3-Image is off by default. Its{' '}
+            <a className="inline-link" href="https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE"
+                target="_blank" rel="noopener noreferrer">Community License</a>{' '}
+            excludes the EU, UK, South Korea and US, including use of generated images.{' '}
+            <a className="inline-link" href="https://platform.minimax.io/console/license"
+                target="_blank" rel="noopener noreferrer">Request authorization</a>
+        </p>
+    );
+}
+
 const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl, onSave, testConnection = discoverLocalImageModels }) => {
     const [draftUrl, setDraftUrl] = useState(localServerUrl ?? '');
     const [error, setError] = useState<string | null>(null);
@@ -262,6 +275,8 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
     const [testing, setTesting] = useState(false);
     const [connection, setConnection] = useState<Awaited<ReturnType<typeof discoverLocalImageModels>> | null>(null);
     const configuredUrl = normalizeLocalServerUrl(localServerUrl);
+    const authorized = !!configuredUrl && miniMaxEnabled(configuredUrl);
+    const showMiniMax = authorized || (connection?.status === 'connected' && connection.modelIds.includes(MINIMAX_H3_IMAGE_MODEL));
 
     const handleSave = () => {
         const url = normalizeLocalServerUrl(draftUrl);
@@ -355,6 +370,24 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                     </SettingsMessage>
                 )}
             </Presence>
+            {configuredUrl && showMiniMax && (
+                <>
+                    <MiniMaxTerms />
+                    <label className="settings-toggle-row">
+                        <input type="checkbox" checked={authorized} disabled={testing}
+                            onChange={event => {
+                                try {
+                                    setMiniMaxEnabled(configuredUrl, event.target.checked);
+                                    setError(null);
+                                    void handleTest();
+                                } catch {
+                                    setError('Could not update MiniMax access. Check browser session storage.');
+                                }
+                            }} />
+                        <span>I am authorized to use MiniMax-H3-Image. Enable it for this server in this tab.</span>
+                    </label>
+                </>
+            )}
             {configuredUrl && connection?.status === 'connected' && connection.models.length > 0 && (
                 <LocalImageModelCapabilities url={configuredUrl} models={connection.models} />
             )}
@@ -366,11 +399,13 @@ const LocalServerSection: React.FC<LocalServerSectionProps> = ({ localServerUrl,
                 </p>
                 <code>scripts/local-image-server.sh manage</code>
                 <p>
-                    To install all nine models (about 140 GB of weights), follow the{' '}
+                    To install the eight standard models (about 90 GB of weights), follow the{' '}
                     <a className="inline-link" href="https://github.com/rupertgermann/ai-image-aura/blob/main/README.md#download-more-local-image-models"
                         target="_blank" rel="noopener noreferrer">Hugging Face setup guide</a>, then run
                 </p>
                 <code>scripts/local-image-server.sh download all</code>
+                {!showMiniMax && <MiniMaxTerms />}
+                <p>Bulk downloads and automatic startup skip MiniMax. Authorized users must select it explicitly in the terminal and confirm access after testing the connection.</p>
                 <p>Restart the server with <code>scripts/local-image-server.sh serve</code>, then select <strong>Test connection</strong>.</p>
             </details>
         </section>

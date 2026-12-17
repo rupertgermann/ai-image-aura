@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # Set up, run, and smoke-test local AURA image models. See docs/local-image-server.md.
 #   scripts/local-image-server.sh setup [preset ...]  # default: qwen, turbo, klein
-#   scripts/local-image-server.sh download all         # all nine model IDs, including both Qwen checkpoints
-#   scripts/local-image-server.sh download [preset ...] # default: Krea, FLUX 3, MiniMax and native Ideogram
+#   scripts/local-image-server.sh download all         # eight standard IDs, including both Qwen checkpoints
+#   scripts/local-image-server.sh download [preset ...] # default: Krea, FLUX 3 and native Ideogram
 #   scripts/local-image-server.sh manage               # interactively install or remove models
-#   scripts/local-image-server.sh serve [preset ...]  # default: all installed routes via llama-swap
+#   scripts/local-image-server.sh serve [preset ...]  # default: installed routes except MiniMax
 #   scripts/local-image-server.sh start [preset]      # direct server (default: turbo)
 #   scripts/local-image-server.sh test [model-id]      # default: qwen-image-2.1
 #
 # Presets: qwen turbo klein z-image-turbo krea-2-turbo moss-image-sft
 #          flux-3-image-klein minimax-h3-image qwen-image-layered ideogram-4.6-dev
 #          ideogram-bf16 ideogram-nf4
+#
+# MiniMax is opt-in only. Name minimax-h3-image explicitly and confirm authorization
+# in the terminal for each download, setup, serve, start or test. The Community
+# License excludes the EU, UK, South Korea and US. See docs/local-image-server.md.
+# License: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE
+# Request authorization: https://platform.minimax.io/console/license
 #
 # SD_HOME defaults to ~/sd-cpp. SD_HOST/SD_PORT default to 127.0.0.1:1234.
 # SD_ORIGINS accepts comma-separated browser origins. BACKEND accepts metal, cuda, vulkan, cpu.
@@ -31,9 +37,10 @@ TE_QUANT="${TE_QUANT:-Q4_K_M}"
 LEGACY_REF=88411ef1e0688ff2df1010aeeb5d92b2d8cea2be
 NEW_REF=1f843098c1f25f432846aa7e4fc11011b53ff51c
 OLD_PRESETS=(qwen turbo klein)
-NEW_PRESETS=(z-image-turbo krea-2-turbo moss-image-sft flux-3-image-klein minimax-h3-image qwen-image-layered ideogram-4.6-dev)
-ALL_PRESETS=("${OLD_PRESETS[@]}" "${NEW_PRESETS[@]}")
-HF_PRESETS=(krea-2-turbo flux-3-image-klein minimax-h3-image ideogram-4.6-dev)
+NEW_PRESETS=(z-image-turbo krea-2-turbo moss-image-sft flux-3-image-klein qwen-image-layered ideogram-4.6-dev)
+STANDARD_PRESETS=("${OLD_PRESETS[@]}" "${NEW_PRESETS[@]}")
+ALL_PRESETS=("${STANDARD_PRESETS[@]}" minimax-h3-image)
+HF_PRESETS=(krea-2-turbo flux-3-image-klein ideogram-4.6-dev)
 IDEOGRAM_ALTERNATES=(ideogram-bf16 ideogram-nf4)
 LLAMA_SWAP_VERSION=256
 LLAMA_SWAP="$SD_HOME/bin/llama-swap"
@@ -209,7 +216,22 @@ resolve_preset() {
     for candidate in "${ALL_PRESETS[@]}" "${IDEOGRAM_ALTERNATES[@]}"; do
         if [[ "$candidate" == "$preset" ]]; then echo "$preset"; return; fi
     done
-    die "unknown preset '$preset' (expected: ${OLD_PRESETS[*]} ${NEW_PRESETS[*]} ${IDEOGRAM_ALTERNATES[*]})"
+    die "unknown preset '$preset' (expected: ${ALL_PRESETS[*]} ${IDEOGRAM_ALTERNATES[*]})"
+}
+
+confirm_minimax() {
+    [[ "$1" == minimax-h3-image ]] || return 0
+    local answer
+    cat >&2 <<'NOTICE'
+MiniMax-H3-Image is disabled by default. Its Community License excludes the
+EU, UK, South Korea and US, including use and display of outputs.
+Check your authorization and comply with all applicable safeguards before proceeding.
+License: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE
+Request authorization: https://platform.minimax.io/console/license
+NOTICE
+    [[ -t 0 ]] || die "MiniMax requires confirmation in an interactive terminal."
+    printf 'Type AUTHORIZED to confirm your use is authorized for this command: ' >&2
+    IFS= read -r answer && [[ "$answer" == AUTHORIZED ]] || die "MiniMax authorization not confirmed."
 }
 
 check_variant() {
@@ -388,7 +410,7 @@ download_checkpoints() {
 cmd_download() {
     local variants=("$@") preset ready=() failed=()
     if [[ $# == 0 ]]; then variants=("${HF_PRESETS[@]}")
-    elif [[ $# == 1 && "$1" == all ]]; then variants=("${ALL_PRESETS[@]}")
+    elif [[ $# == 1 && "$1" == all ]]; then variants=("${STANDARD_PRESETS[@]}")
     fi
     for preset in "${variants[@]}"; do
         resolve_preset "$preset" >/dev/null
@@ -405,7 +427,7 @@ cmd_download() {
     if [[ ${#failed[@]} -gt 0 ]]; then
         die "failed: ${failed[*]}. Retry with '$0 download ${failed[*]}'."
     fi
-    log "Run '$0 serve' to expose all installed models."
+    log "Run '$0 serve' for installed standard models. MiniMax requires explicit selection and authorization."
 }
 
 cmd_setup() (
@@ -416,6 +438,7 @@ cmd_setup() (
     # Manual setup validates every supplied checkpoint before starting a build.
     for preset in "${variants[@]}"; do
         preset="$(resolve_preset "$preset")"
+        confirm_minimax "$preset"
         [[ "$mode" == setup ]] || continue
         while IFS='|' read -r option file url bytes rev; do
             if [[ "$url" == hf:* ]] && ! weight_path "$file" "$rev" "$bytes" >/dev/null; then
@@ -456,7 +479,10 @@ cmd_setup() (
         fi
     done
     if [[ "$mode" == setup ]]; then
-        log "ready. Run '$0 serve', then '$0 test <model-id>' in another terminal."
+        log "ready. Run '$0 serve' for standard models, then '$0 test <model-id>' in another terminal."
+        if [[ " ${variants[*]} " == *' minimax-h3-image '* ]]; then
+            log "To serve MiniMax, explicitly include minimax-h3-image and confirm authorization again."
+        fi
     fi
 )
 
@@ -482,6 +508,7 @@ run_loopback() {
 cmd_start() {
     local preset args=() arg vae
     preset="$(resolve_preset "${1:-turbo}")"
+    confirm_minimax "$preset"
     check_variant "$preset"
     case "$preset" in
         ideogram-4.6-dev) run_loopback -- "$SCRIPT" _ideogram_native '{port}' ;;
@@ -514,6 +541,7 @@ cmd_serve() {
     else
         for variant in "${requested[@]}"; do
             variant="$(resolve_preset "$variant")"
+            confirm_minimax "$variant"
             check_variant "$variant"
             variants+=("$variant")
         done
@@ -592,8 +620,12 @@ case "${1:-}" in
     _catalog) model_catalog ;;
     serve) shift; cmd_serve "$@" ;;
     start) cmd_start "${2:-}" ;;
-    test) need python3; exec python3 "$LOOPBACK" test --host "$HOST" --port "$PORT" --origins "$ORIGINS" --model "$(model_id "$(resolve_preset "${2:-turbo}")")" ;;
+    test)
+        preset="$(resolve_preset "${2:-turbo}")"
+        confirm_minimax "$preset"
+        need python3
+        exec python3 "$LOOPBACK" test --host "$HOST" --port "$PORT" --origins "$ORIGINS" --model "$(model_id "$preset")" ;;
     _ideogram_native) cmd_ideogram_native "$2" ;;
-    -h|--help|help) sed -n '2,16p' "$0" ;;
-    *) sed -n '2,16p' "$0"; exit 1 ;;
+    -h|--help|help) sed -n '2,/^set -/ { /^#/p; }' "$0" ;;
+    *) sed -n '2,/^set -/ { /^#/p; }' "$0"; exit 1 ;;
 esac
