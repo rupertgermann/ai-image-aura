@@ -11,9 +11,11 @@ import {
 } from '../utils/openaiModels';
 import {
     discoverLocalImageModel,
+    IDEOGRAM_LOADING_REASON,
     identifyNativeCheckpoint,
     NATIVE_CAPABILITIES_PATH,
     upstreamModelPrefix,
+    waitForIdeogram,
     type LocalImageModelRoute,
 } from '../local-images/LocalImageCapabilities';
 import { decomposeLocalImage, readLocalImageError, runNativeImageJob } from '../local-images/LocalNativeJobs';
@@ -61,7 +63,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             referenceEdit,
             maskPng,
         });
-        const data = await fetchOpenAiImages(url, init, serverUrl, redirect ? { redirect } : {}, Boolean(mask));
+        const data = await fetchOpenAiImages(url, init, serverUrl, redirect ? { redirect } : {}, { hasMask: Boolean(mask) });
         const model = request.model.slug;
         const results = data.map((item): ImageProviderResponse => {
             const image = readOpenAiImage(item);
@@ -92,7 +94,8 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
             ? normalizeLoopbackServerUrl(request.credential)
             : request.credential.replace(/\/+$/, '');
         if (serverUrl === null) throw new Error('Configure a loopback Local server URL in Settings to use Ideogram.');
-        const route = await discoverLocalImageModel(serverUrl, slug, fetchImpl);
+        const signal = request.local?.nativeJob?.signal;
+        const route = await discoverLocalImageModel(serverUrl, slug, fetchImpl, signal);
         if (!route || route.ready === false) {
             throw new Error(route?.reason || `${request.model.label} is unavailable. Check its weights and Local server in Settings.`);
         }
@@ -123,7 +126,7 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
                     weightRevision: route.weightRevision,
                     effectiveCaption: request.local?.replay?.effectiveCaption,
                 },
-            }), serverUrl, { credentials: 'omit', redirect: 'error' });
+            }), serverUrl, { credentials: 'omit', redirect: 'error', signal }, { ideogram: route });
             return data.map((item) => readAdapterImage(item, prepared, route, request.local?.replay));
         }
 
@@ -166,12 +169,20 @@ export function createLocalImageProvider(fetchImpl: typeof fetch = fetch): Image
         return positionNativeImages(data, n, seed, prepared, route);
     }
 
-    async function fetchOpenAiImages(url: string, init: RequestInit, serverUrl: string, network: RequestInit, hasMask = false): Promise<unknown[]> {
+    async function fetchOpenAiImages(url: string, init: RequestInit, serverUrl: string, network: RequestInit,
+        { hasMask, ideogram }: { hasMask?: boolean; ideogram?: LocalImageModelRoute } = {}): Promise<unknown[]> {
         const response = await fetchImpl(url, { ...init, ...network }).catch(() => {
+            network.signal?.throwIfAborted();
             throw new Error(`Could not reach the local image server at ${serverUrl}.`);
         });
         const body: unknown = await response.json().catch(() => null);
         if (!response.ok) {
+            // A swap after discovery can restart the adapter. Only this rejection precedes inference.
+            if (ideogram && response.status === 503 && readLocalImageError(body) === IDEOGRAM_LOADING_REASON) {
+                await waitForIdeogram(serverUrl, ideogram.routing, fetchImpl, network.signal ?? undefined);
+                network.signal?.throwIfAborted();
+                return fetchOpenAiImages(url, init, serverUrl, network);
+            }
             const detail = readLocalImageError(body) ?? `Local image server error: ${response.status}`;
             throw new Error(hasMask ? `The local image server rejected the painted mask edit. ${detail}` : detail);
         }

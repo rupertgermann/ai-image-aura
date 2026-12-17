@@ -638,6 +638,84 @@ test('FLUX uses local captioning, reconciles box coordinates and enforces the te
     await attachRequests(testInfo, { visionRequests, jobs });
 });
 
+const ideogramStartup = 'The Ideogram runtime and offline screening are loading. Try again shortly.';
+
+test('direct Ideogram stays selectable while loading and stops polling after switching models', async ({ context, page, baseURL }, testInfo) => {
+    await page.clock.install();
+    const unexpected = await routeLocalDiscovery(context, baseURL);
+    let checks = 0;
+    await context.route(`${imageOrigin}/aura/v1/capabilities`, route => {
+        checks++;
+        return route.fulfill({ headers: cors, json: { models: [{
+            id: IDEOGRAM_4_6_DEV_IMAGE_MODEL, ...ideogramNative, ready: false, reason: ideogramStartup,
+        }] } });
+    });
+    await configureImageServer(page);
+    await openView(page, 'Generate');
+    const model = page.getByLabel('Image model', { exact: true });
+    await model.selectOption(IDEOGRAM_4_6_DEV_IMAGE_MODEL);
+    await expect.poll(() => checks).toBeGreaterThanOrEqual(3);
+    await model.selectOption(FLUX_2_KLEIN_4B_IMAGE_MODEL);
+    await expect(page.getByText(/Waiting for Ideogram/)).toBeHidden();
+    const stoppedAt = checks;
+    await page.clock.fastForward(10_000);
+    expect(checks).toBe(stoppedAt);
+    await model.selectOption(IDEOGRAM_4_6_DEV_IMAGE_MODEL);
+    await expect.poll(() => checks).toBeGreaterThan(stoppedAt + 1);
+    await page.clock.fastForward(301_000);
+    await expect(page.getByText(/still loading after five minutes/)).toBeVisible();
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('ideogram-timeout.json'), JSON.stringify({ stoppedAt, checks }));
+});
+
+test('Ideogram waits for screening on cold start and recovers from a startup 503 before inference', async ({ context, page, baseURL }, testInfo) => {
+    const unexpected = await routeLocalDiscovery(context, baseURL, { ideogram: () => ideogramNative });
+    const events: string[] = [];
+    let loading = true;
+    let attempts = 0;
+    await context.route(`${imageOrigin}/upstream/${IDEOGRAM_4_6_DEV_IMAGE_MODEL}/aura/v1/capabilities`, route => {
+        events.push(loading ? 'loading' : 'ready');
+        return route.fulfill({ headers: cors, json: { models: [{
+            id: IDEOGRAM_4_6_DEV_IMAGE_MODEL, ...ideogramNative, ready: !loading, reason: loading ? ideogramStartup : undefined,
+        }] } });
+    });
+    await context.route(`${imageOrigin}/v1/images/generations`, route => {
+        const { prompt } = route.request().postDataJSON();
+        events.push('submit');
+        expect(loading).toBe(false);
+        if (++attempts === 1) {
+            loading = true;
+            return route.fulfill({ status: 503, headers: cors, json: { error: { message: ideogramStartup } } });
+        }
+        if (attempts > 2) {
+            return route.fulfill({ status: 503, headers: cors, json: { error: { message: 'Screening weights missing.' } } });
+        }
+        return route.fulfill({ headers: cors, json: { data: [{
+            b64_json: fourColors, aura_metadata: { ...ideogramNative, effectiveCaption: prompt, steps: 12, seed: 33 },
+        }] } });
+    });
+    await configureImageServer(page);
+    await openView(page, 'Generate');
+    await page.getByLabel('Image model', { exact: true }).selectOption(IDEOGRAM_4_6_DEV_IMAGE_MODEL);
+    await page.getByLabel('Prompt', { exact: true }).fill('A red teapot');
+    const generate = page.getByRole('button', { name: 'Generate image', exact: true });
+    await expect.poll(() => events.includes('loading')).toBe(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Waiting for Ideogram' })).toBeVisible();
+    await expect(generate).toBeDisabled();
+    loading = false;
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(() => events.at(-1)).toBe('loading');
+    loading = false;
+    await saveResult(page);
+    expect(attempts).toBe(2);
+    await generate.click();
+    await expect(page.getByRole('dialog', { name: 'Generate error' })).toContainText('Screening weights missing.');
+    expect(attempts).toBe(3);
+    expect(unexpected).toEqual([]);
+    await writeFile(testInfo.outputPath('ideogram-startup.json'), JSON.stringify(events));
+});
+
 test('Ideogram gates adapter controls and replays the saved caption, seed and LoRA for its result slot', async ({ context, page, baseURL }, testInfo) => {
     let runtime: typeof ideogramNative | typeof ideogramFull = ideogramNative;
     const unexpected = await routeLocalDiscovery(context, baseURL, { ideogram: () => runtime });

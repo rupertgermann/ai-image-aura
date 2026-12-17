@@ -16,6 +16,8 @@ import {
 
 export const NATIVE_CAPABILITIES_PATH = '/sdcpp/v1/capabilities';
 const AURA_CAPABILITIES_PATH = '/aura/v1/capabilities';
+// The adapter returns this exact startup reason in both capabilities and pre-inference 503s.
+export const IDEOGRAM_LOADING_REASON = 'The Ideogram runtime and offline screening are loading. Try again shortly.';
 const NATIVE_RUNTIME = 'sdcpp';
 
 export interface LocalImageRouteFeatures extends ImageModelOperations {
@@ -94,7 +96,29 @@ export async function discoverLocalImageModels(url: string, fetchImpl: typeof fe
     return { status: 'connected', modelIds, models: [...models.values()] };
 }
 
-export async function discoverLocalImageModel(url: string, model: LocalImageModelSlug, fetchImpl: typeof fetch = fetch): Promise<LocalImageModelRoute | null> {
+export function canSelectLocalImageModel(route: LocalImageModelRoute) {
+    return route.ready !== false || (route.id === IDEOGRAM_4_6_DEV_IMAGE_MODEL && route.reason === IDEOGRAM_LOADING_REASON);
+}
+
+export async function waitForIdeogram(url: string, routing: LocalImageModelRoute['routing'], fetchImpl: typeof fetch, signal?: AbortSignal) {
+    const prefix = routing === 'direct' ? '' : upstreamModelPrefix(IDEOGRAM_4_6_DEV_IMAGE_MODEL);
+    const endpoint = `${url.replace(/\/+$/, '')}${prefix}${AURA_CAPABILITIES_PATH}`;
+    const deadline = Date.now() + 300_000;
+    for (;;) {
+        signal?.throwIfAborted();
+        const response = await readLocalJson(endpoint, fetchImpl);
+        signal?.throwIfAborted();
+        const route = readAuraRoutes(response, routing).find(({ id }) => id === IDEOGRAM_4_6_DEV_IMAGE_MODEL);
+        if (route?.ready === true) return route;
+        if (route?.reason !== IDEOGRAM_LOADING_REASON) {
+            throw new Error(route?.reason || 'Ideogram requires the AURA adapter with local screening. Install or restart its selected runtime.');
+        }
+        if (Date.now() >= deadline) throw new Error('Ideogram is still loading after five minutes. Check the local server logs and try again.');
+        await new Promise(resolve => setTimeout(resolve, 1_000));
+    }
+}
+
+export async function discoverLocalImageModel(url: string, model: LocalImageModelSlug, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<LocalImageModelRoute | null> {
     if (model === MINIMAX_H3_IMAGE_MODEL && !miniMaxEnabled(url)) {
         throw new Error('MiniMax-H3-Image is disabled. Test the connection and confirm authorization in Settings → Local server.');
     }
@@ -104,18 +128,13 @@ export async function discoverLocalImageModel(url: string, model: LocalImageMode
 
     const route = result.models.find(({ id }) => id === model);
     if (!route) return null;
-    if (route.routing === 'direct' || route.ready === false) return route;
-
-    const prefix = `${url.replace(/\/+$/, '')}${upstreamModelPrefix(model)}`;
+    if (!canSelectLocalImageModel(route)) return route;
     if (model === IDEOGRAM_4_6_DEV_IMAGE_MODEL) {
-        const response = await readLocalJson(`${prefix}${AURA_CAPABILITIES_PATH}`, fetchImpl);
-        return readAuraRoutes(response, 'llama-swap').find(({ id }) => id === model) ?? {
-            ...route,
-            ready: false,
-            reason: 'Ideogram requires the AURA adapter with local screening. Install or restart its selected runtime.',
-        };
+        if (route.routing === 'direct' && route.ready === true) return route;
+        return waitForIdeogram(url, route.routing, fetchImpl, signal);
     }
-
+    if (route.routing === 'direct') return route;
+    const prefix = `${url.replace(/\/+$/, '')}${upstreamModelPrefix(model)}`;
     if (route.ready === true && !resolveImageModelConfig(model).capabilities.transformMask) {
         return route;
     }
