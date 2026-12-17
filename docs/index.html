@@ -560,7 +560,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
       <div class="head reveal">
         <span class="mono">02 — Models</span>
         <h2>Choose an image model</h2>
-        <p class="lede">Generate with 11 models or use Qwen-Image-Layered to split existing artwork into editable layers. Compare output sizes, reference limits and sampling steps.</p>
+        <p class="lede">Choose from three hosted and seven standard local generators. MiniMax is an optional eighth local generator. In the Editor, Qwen-Image-Layered splits existing artwork into editable layers. Compare output sizes, reference limits and sampling steps.</p>
       </div>
       <div class="tabs model-filters" role="group" aria-label="Filter image models" hidden>
         <button aria-pressed="true" data-filter="all">All</button>
@@ -612,8 +612,8 @@ footer a.mono { text-transform: none; text-decoration: underline; }
             </tr>
             <tr data-tags="local">
               <td>MOSS-Image-SFT<span>Local · moss-image-sft</span></td>
-              <td data-label="Output">1K</td><td data-label="References">None</td><td data-label="Steps">20</td>
-              <td>Write a prompt or paste layout JSON with coordinates for lettering and objects. AURA sends the layout as written.</td>
+              <td data-label="Output">1K or custom layout</td><td data-label="References">None</td><td data-label="Steps">20</td>
+              <td>Write a prompt or set dimensions and a seed for <a href="https://github.com/rupertgermann/ai-image-aura/blob/main/docs/local-image-server.md#moss-layout-json">Layout JSON</a>. Position lettering and objects in pixels from the center.</td>
             </tr>
             <tr data-tags="local edits masks">
               <td>FLUX 3 Image Klein<span>Local · flux-3-image-klein</span></td>
@@ -642,10 +642,11 @@ footer a.mono { text-transform: none; text-decoration: underline; }
       <div class="specs">
         <div class="reveal"><span class="mono">Sampling steps</span><ul>
           <li>In Generate and the Editor, leave Steps blank for the server default, pick the recommendation or enter 1 to 100. Fixed presets show their step count.</li>
-          <li>Ideogram uses pixel width and height. The other local generators offer seven aspect ratios. Single Shot batches contain one to four images.</li>
+          <li>Ideogram and MOSS layouts use pixel width and height. Other local modes offer seven aspect ratios. Single Shot batches contain one to four images.</li>
         </ul></div>
         <div class="reveal"><span class="mono">Ideogram options</span><ul>
-          <li>BF16 and NF4 add Magic Prompt, advanced sampling and Snapback for edits that match the first image’s size.</li>
+          <li>AURA waits for the model and local screening to load. We tested the native INT8 runtime on Apple Metal.</li>
+          <li>The optional BF16 and NF4 runtimes add Magic Prompt, advanced sampling and Snapback for same-size edits. Real-image tests for both are still pending.</li>
           <li>BF16 supports image LoRAs with adjustable strength. LoRAs trained with caption dropout also accept a negative prompt and guidance scale.</li>
           <li>Connect via a loopback URL. Screening uses CUDA, ROCm or Apple Metal when available and falls back to CPU.</li>
         </ul></div>
@@ -999,6 +1000,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <li>Use <strong>Check model capabilities</strong> to inspect the runtime, weight revisions, readiness and supported operations for each model.</li>
         </ul></div>
         <div class="reveal"><span class="mono">03 — Manage</span><ul>
+          <li>On Metal, the launcher prepares faster single-frame VAEs for Krea and Qwen-Image-Layered and keeps the originals.</li>
           <li>Stop the server and run <code>scripts/local-image-server.sh manage</code> to install, repair or remove individual models.</li>
           <li>Use Space to change the selection and Enter to review it. Confirming removals permanently deletes weights for the models you unchecked. Restart the server and test the connection again.</li>
         </ul></div>
@@ -1009,7 +1011,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
 
       <div class="sub reveal">
         <h3>Where your data lives</h3>
-        <p>There is no backend service. Export a ZIP before clearing browser storage or switching devices.</p>
+        <p>Export a ZIP before clearing browser storage or switching devices. If AURA pauses the Archive after a storage error, <a href="https://github.com/rupertgermann/ai-image-aura#protecting-a-local-archive">download a recovery ZIP</a> to save readable image files. This emergency copy omits prompts and history.</p>
       </div>
       <div class="panel matrix reveal">
         <table>
@@ -1018,7 +1020,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
             <tr><td><code>localStorage</code></td><td>Provider API keys, local server URLs and the local reasoning model ID. View state, generation drafts, settings per image model, Autopilot settings, archive search, the favorites filter, the notification preference and the last image opened in the Editor.</td></tr>
             <tr><td><code>IndexedDB</code><span>idb-keyval</span></td><td>Flattened images, reference images and per-layer image files. The current batch results, references passed between views, and Editor drafts. Older drafts move over from <code>localStorage</code> when opened.</td></tr>
             <tr><td><code>SQLite</code><span>SQLocal</span></td><td>Archive metadata with favorites and layer stacks, including Qwen's model, aspect ratio, resolution, background and requested size. Lineage for Generate, Editor, Autopilot and transform-mask steps, with actual parameters.</td></tr>
-            <tr><td>ZIP bundle</td><td>Images, references and layer files, plus <code>archive-manifest.json</code> and <code>lineage-manifest.json</code>. Import, export, delete, copy and recovery all use the same manifest format.</td></tr>
+            <tr><td>Archive ZIP</td><td>Regular exports include images, references and layer files, plus <code>archive-manifest.json</code> and <code>lineage-manifest.json</code> for importing the saved work.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1033,8 +1035,8 @@ footer a.mono { text-transform: none; text-decoration: underline; }
           <tbody>
             <tr><td>OpenAI</td><td><code>POST /v1/images/generations</code>, streaming partial previews for single images</td><td><code>POST /v1/images/edits</code>, with the painted mask where supported</td><td><code>POST /v1/responses</code></td></tr>
             <tr><td>Google</td><td>Gemini <code>generateContent</code>, one parallel request per batch image</td><td>Gemini <code>generateContent</code> with inline image parts</td><td>Gemini <code>generateContent</code></td></tr>
-            <tr><td>Local image server<span>sd-server or Ideogram adapter</span></td><td><code>POST /v1/images/generations</code></td><td><code>POST /v1/images/edits</code> or native async jobs for supported requests</td><td>—</td></tr>
-            <tr><td>Local reasoning<span>Ollama or LM Studio</span></td><td>—</td><td>—</td><td><code>POST /v1/chat/completions</code></td></tr>
+            <tr><td>Local image server<span>sd-server or Ideogram adapter</span></td><td><code>POST /v1/images/generations</code> or <code>POST /sdcpp/v1/img_gen</code> for native jobs such as MOSS layouts</td><td><code>POST /v1/images/edits</code> or native async jobs for supported requests</td><td>—</td></tr>
+            <tr><td>Local reasoning<span>Ollama or LM Studio</span></td><td>FLUX 3 prompt expansion</td><td>FLUX 3 prompt expansion with references</td><td><code>POST /v1/chat/completions</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -1065,7 +1067,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
       <div>
         <span class="mono">08 — Start</span>
         <h2>Run it locally</h2>
-        <p class="lede">Use Node.js 26 or newer and npm 10 or newer. Clone the current main branch for the features on this page. In Settings, save a provider key or connect your local server.</p>
+        <p class="lede">Use Node.js 26 or newer and npm 10 or newer. Clone the repository or download the latest release. In Settings, save a provider key or connect your local server.</p>
         <a class="btn" href="https://github.com/rupertgermann/ai-image-aura#readme">Read the docs</a>
         <a class="btn" href="https://github.com/rupertgermann/ai-image-aura/releases/latest">Latest release</a>
       </div>
@@ -1080,7 +1082,7 @@ footer a.mono { text-transform: none; text-decoration: underline; }
 <footer>
   <div class="wrap">
     <a class="brand" href="#top"><svg><use href="#logo"/></svg>AURA AI</a>
-    <a class="mono" href="https://github.com/rupertgermann/ai-image-aura/releases/tag/v0.3.5">v0.3.5</a>
+    <a class="mono" href="https://github.com/rupertgermann/ai-image-aura/releases/tag/v0.4.0">v0.4.0</a>
     <span class="mono">MIT licensed</span>
     <a class="btn primary" href="#start">Get started</a>
     <a class="btn" href="https://github.com/rupertgermann/ai-image-aura"><svg><use href="#github"/></svg>View on GitHub</a>
