@@ -36,7 +36,7 @@ AURA supports **11 generators and one Editor-only model**. The reference column 
 | FLUX.2 klein 4B <br>`flux-2-klein-4b` | 1K, 2K | 4 | 4 | Edits and masks |
 | Z-Image-Turbo <br>`z-image-turbo` | 1K | 0 | 8 | Text to image |
 | Krea 2 Turbo <br>`krea-2-turbo` | 1K | 0 | 8 | Text to image |
-| MOSS-Image-SFT <br>`moss-image-sft` | 1K | 0 | 20 | Plain text or [Layout JSON](docs/local-image-server.md#moss-layout-json) |
+| MOSS-Image-SFT <br>`moss-image-sft` | 1K, custom layout dimensions | 0 | 20 | Plain text or [Layout JSON](docs/local-image-server.md#moss-layout-json) |
 | FLUX 3 Image Klein <br>`flux-3-image-klein` | 1K, 2K | 10 | 16 | Local prompt expansion, [bounding boxes](docs/local-image-server.md#flux-3-bounding-boxes), ordered edits and runtime-dependent masks |
 | MiniMax-H3-Image ([opt-in](#minimax-h3-image-opt-in)) <br>`minimax-h3-image` | 1K | 4 | 6 fixed | Ordered reference edits |
 | Ideogram 4.6 dev <br>`ideogram-4.6-dev` | Custom dimensions | Token budget | 12 | Screened generation, edits and [runtime-specific controls](docs/local-image-server.md#ideogram-captions-and-edits) |

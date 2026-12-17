@@ -306,11 +306,12 @@ test('Settings discovers local operations and prompt-only models keep references
     for (const [id, text] of [
         [Z_IMAGE_TURBO_IMAGE_MODEL, 'A sign reading OPEN and 開門'],
         [KREA_2_TURBO_IMAGE_MODEL, 'A graphite sketch of a blue hour street'],
+        [MOSS_IMAGE_SFT_IMAGE_MODEL, 'A red bicycle poster'],
     ]) {
         await model.selectOption(id);
         const steps = page.getByRole('spinbutton', { name: 'Steps', exact: true });
         await expect(steps).toHaveValue('');
-        await expect(page.getByRole('button', { name: 'Recommended: 8' })).toBeVisible();
+        await expect(page.getByRole('button', { name: id === MOSS_IMAGE_SFT_IMAGE_MODEL ? 'Recommended: 20' : 'Recommended: 8' })).toBeVisible();
         if (id === Z_IMAGE_TURBO_IMAGE_MODEL) await steps.fill('5');
         await expect(page.getByText(/uses text only\. Your selected references will be kept/)).toBeVisible();
         await expect(page.getByRole('button', { name: /^Preview reference/ })).toHaveCount(2);
@@ -513,13 +514,15 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     await expect(settings.getByText(/sdcpp.*fixture-native-build.* · direct/)).toBeVisible();
     await openView(page, 'Generate');
     await page.getByLabel('Image model', { exact: true }).selectOption(MOSS_IMAGE_SFT_IMAGE_MODEL);
+    await page.locator('summary').filter({ hasText: 'Style & mood' }).click();
+    await page.getByRole('combobox', { name: 'Style', exact: true }).selectOption({ index: 1 });
     await page.getByRole('combobox', { name: 'Prompt mode', exact: true }).selectOption({ label: 'Layout JSON' });
     const layout = {
         bbox_format: 'yxyx', bbox_coord_space: 'abs_centralized',
         summary: { caption: 'A bicycle poster with literal bilingual lettering' },
         items: [
-            { label: 'text', caption: 'Lettering above the bicycle', text: 'RADTAG · 自転車', bbox: [-400, -450, -150, 450] },
-            { label: 'object', caption: 'A red bicycle', bbox: [-100, -300, 450, 300] },
+            { label: 'text', caption: 'Lettering above the bicycle', text: 'RADTAG · 自転車', bbox: [-210, -300, -110, 300] },
+            { label: 'object', caption: 'A red bicycle', bbox: [-90, -300, 210, 300] },
         ],
     };
     const prompt = page.getByLabel('JSON prompt', { exact: true });
@@ -530,8 +533,23 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     await expect(error.getByRole('alert')).toContainText('coordinates within the selected dimensions');
     expect(jobs).toHaveLength(0);
     await error.getByRole('button', { name: 'Close', exact: true }).click();
+    await prompt.fill('{"items":');
+    await generate.click();
+    await expect(error.getByRole('alert')).toContainText('valid JSON');
+    expect(jobs).toHaveLength(0);
+    await error.getByRole('button', { name: 'Close', exact: true }).click();
+    const width = page.getByLabel('Width (px)', { exact: true });
+    const height = page.getByLabel('Height (px)', { exact: true });
+    const seed = page.getByLabel('Seed', { exact: true });
+    await width.fill('640');
+    await height.fill('448');
+    await seed.fill('42');
     const literalLayout = JSON.stringify(layout, null, 2);
     await prompt.fill(literalLayout);
+    await page.getByRole('button', { name: 'Autopilot', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Create starting prompt', exact: true })).toBeDisabled();
+    await expect(page.getByText(/Use Single Shot to run a JSON prompt/)).toBeVisible();
+    await page.getByRole('button', { name: 'Single Shot', exact: true }).click();
     const steps = page.getByRole('spinbutton', { name: 'Steps', exact: true });
     await steps.fill('2.5');
     await expect(generate).toBeDisabled();
@@ -540,14 +558,14 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     await steps.fill('8');
     await generate.click();
     await saveResult(page);
-    expect(jobs).toEqual([expect.objectContaining({ prompt: literalLayout, width: 1024, height: 1024, seed: expect.any(Number) })]);
+    expect(jobs).toEqual([expect.objectContaining({ prompt: literalLayout, width: 640, height: 448, seed: 42 })]);
     await openView(page, 'Archive');
     await page.reload();
     const { manifest, lineage } = await downloadArchive(page, testInfo);
     const savedRun = manifest.images[0]?.actualParameters?.localRun;
     expect(savedRun).toEqual({
         ...nativeRuntime, model: MOSS_IMAGE_SFT_IMAGE_MODEL, originalPrompt: literalLayout, effectiveCaption: literalLayout,
-        options: { steps: 8, promptMode: 'json', width: 1024, height: 1024, seed: expect.any(Number) },
+        options: { steps: 8, promptMode: 'json', width: 640, height: 448, seed: 42 },
         actual: { width: 128, height: 128, steps: 8, sampler: 'euler', guidanceScale: 1 },
     });
     expect(manifest.images).toHaveLength(1);
@@ -559,6 +577,9 @@ test('direct MOSS rejects bad coordinates and replays literal Unicode JSON with 
     await imageDetails(page).getByRole('button', { name: 'Load in Generate', exact: true }).click();
     await expect(prompt).toHaveValue(literalLayout);
     await expect(steps).toHaveValue('8');
+    await expect(width).toHaveValue('640');
+    await expect(height).toHaveValue('448');
+    await expect(seed).toHaveValue('42');
     await generate.click();
     await expect(page.getByRole('img', { name: 'Generated result', exact: true })).toBeVisible();
     expect(jobs).toEqual([jobs[0], jobs[0]]);

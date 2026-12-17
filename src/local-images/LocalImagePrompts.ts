@@ -15,7 +15,8 @@ export function validateStructuredImagePrompt(model: NewLocalImageModelSlug, cap
     if (model !== MOSS_IMAGE_SFT_IMAGE_MODEL) throw new Error('This model does not accept a JSON layout prompt.');
 
     const layout = parseJson(caption);
-    if (!isRecord(layout) || layout.bbox_format !== 'yxyx' || layout.bbox_coord_space !== 'abs_centralized'
+    if (!isRecord(layout)) throw new Error('Paste a valid JSON object for the MOSS layout.');
+    if (layout.bbox_format !== 'yxyx' || layout.bbox_coord_space !== 'abs_centralized'
         || !isRecord(layout.summary) || !isText(layout.summary.caption) || !Array.isArray(layout.items) || !layout.items.length) {
         throw new Error('MOSS layout JSON needs summary.caption, a nonempty items array, bbox_format "yxyx" and bbox_coord_space "abs_centralized".');
     }

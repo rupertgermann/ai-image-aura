@@ -1,0 +1,24 @@
+--- a/src/conditioning/llm_conditioner.cpp
++++ b/src/conditioning/llm_conditioner.cpp
+@@ -1287,9 +1287,18 @@
+             prompt_template_encode_start_idx = 0;
+             max_length                       = 4096;
+             prompt                           = system_prefix("<|im_start|>user\n");
+-            prompt_attn_range.first          = static_cast<int>(prompt.size());
+-            prompt += conditioner_params.text;
+-            prompt_attn_range.second = static_cast<int>(prompt.size());
++            // MOSS layout arrays are literal coordinates, not prompt attention weights.
++            // Normalize formatting only for the encoder. Keep the original in job metadata.
++            const auto& text = conditioner_params.text;
++            auto layout = nlohmann::ordered_json::parse(text, nullptr, false);
++            if (layout.is_object() && layout.contains("items") && layout.contains("bbox_coord_space")) {
++                prompt += layout.dump();
++                prompt_attn_range = {0, 0};
++            } else {
++                prompt_attn_range.first = static_cast<int>(prompt.size());
++                prompt += text;
++                prompt_attn_range.second = static_cast<int>(prompt.size());
++            }
+             prompt += "<|im_end|>\n<|im_start|>assistant\n<think>\n";
+         } else if (version == VERSION_NUCLEUS_IMAGE) {
+             prompt_template_encode_start_idx = 0;

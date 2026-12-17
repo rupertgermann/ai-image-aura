@@ -124,20 +124,36 @@ For [local Autopilot](../README.md#local-autopilot), use natural language. In Ge
 
 ### MOSS Layout JSON
 
-Choose **MOSS-Image-SFT**, set a square 1K canvas and select **Prompt mode → Layout JSON**. Paste this entire object into the prompt field.
+Install or upgrade the MOSS preset with the first command. It reuses complete weights and builds a separate `1f84309` server with the AURA `moss-layout-v1` patch. Stop an existing launcher before starting the updated server. Use the normal `serve` command to keep all installed standard models available.
+
+```sh
+scripts/local-image-server.sh setup moss-image-sft
+scripts/local-image-server.sh serve
+```
+
+The SFT Q4_K checkpoint uses 3.33 GB, the Qwen3.5-9B Q4_K_M encoder 5.68 GB, its external tokenizer 20 MB and the shared FLUX.2 VAE 336 MB. The model is [Apache 2.0 licensed](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT). In Settings, check that the MOSS runtime revision ends in `-moss-layout-v1`. Custom `SD_CPP_NEW_REF` revisions other than the tested commit use their upstream encoder.
+
+In **Generate**, choose **MOSS-Image-SFT → Single Shot → Layout JSON**. Set **Width** to 640, **Height** to 448, **Seed** to 42 and **Steps** to 20. Paste this complete [MOSS layout](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT#layout-to-image-generation).
 
 ```json
 {
-  "summary": { "caption": "A white poster with the word GARDEN." },
-  "bbox_format": "yxyx",
-  "bbox_coord_space": "abs_centralized",
+  "summary": {
+    "meta": ["poster"],
+    "canvas": "single",
+    "caption": "A cream event teaser with dark navy RADTAG lettering and a red bicycle."
+  },
   "items": [
-    { "label": "text", "caption": "Green lettering", "text": "GARDEN", "bbox": [-90, -360, 90, 360] }
-  ]
+    { "label": "text", "caption": "Bold uppercase letters", "text": "RADTAG", "bbox": [-140, -300, 140, -40] },
+    { "label": "object", "caption": "A red bicycle, seen from the side", "bbox": [-155, 30, 155, 300] }
+  ],
+  "bbox_coord_space": "abs_centralized",
+  "bbox_format": "yxyx"
 }
 ```
 
-The box spans 720 pixels horizontally and 180 vertically. Coordinates are integer pixels in the order `[top, left, bottom, right]`, measured from the **center** of the image. Keep the edges inside the selected dimensions. Each item needs a label, caption and box. Include the literal `text` for lettering.
+For the mirrored poster, change only the text box to `[-140, 40, 140, 300]` and the bicycle box to `[-155, -300, 155, -30]`. Coordinates are integer pixels in the order `[top, left, bottom, right]`, measured from the **center** of the image. Keep the edges inside the selected dimensions. Layout boxes guide the model and do not clip the rendered pixels.
+
+AURA sends and archives your exact JSON. The patched MOSS encoder removes formatting whitespace outside strings and reads arrays literally. This prevents the prompt weighting parser from stripping the brackets around coordinates. Plain prompts retain their usual weighting syntax. Replay checks the saved runtime revision. To use an older layout on the new runtime, paste its original JSON into a fresh generation with the same dimensions and seed.
 
 ### FLUX 3 bounding boxes
 
@@ -186,10 +202,11 @@ Run the smoke command from a second terminal with the same `SD_PORT` and `SD_ORI
 NO_OPEN=1 scripts/local-image-server.sh test qwen-image-2.1
 NO_OPEN=1 scripts/local-image-server.sh test flux-2-klein-4b
 NO_OPEN=1 scripts/local-image-server.sh test z-image-turbo
+NO_OPEN=1 scripts/local-image-server.sh test moss-image-sft
 NO_OPEN=1 scripts/local-image-server.sh test qwen-image-layered
 ```
 
-Z-Image uses a 1024 × 1024 bilingual sign prompt. Krea uses a text-only style prompt. MOSS generates from plain text and two layouts with the text and object positions reversed. Qwen checks transparency and a reference edit. FLUX 3, MiniMax and Ideogram also submit an edit with two ordered references. The Qwen-Image-Layered smoke sends a non-square source to `/sdcpp/v1/img_gen`, polls the returned job on the same route, and verifies three ordered PNGs. The first is a reconstruction. The next two are the editable RGBA layers.
+Z-Image uses a 1024 × 1024 bilingual sign prompt. Krea uses a text-only style prompt. MOSS generates a plain-text image and the two 640 × 448 posters above on the native job endpoint. Inspect both PNGs for readable lettering and a complete bicycle on opposite sides. Qwen checks transparency and a reference edit. FLUX 3, MiniMax and Ideogram also submit an edit with two ordered references. The Qwen-Image-Layered smoke sends a non-square source to `/sdcpp/v1/img_gen`, polls the returned job on the same route, and verifies three ordered PNGs. The first is a reconstruction. The next two are the editable RGBA layers.
 
 For a dry connection check, `curl -fsS http://127.0.0.1:1234/v1/models` lists the configured models. `serve` exposes native async and capability routes under `/upstream/<model-id>/`. `start` exposes those routes at the server root. For a live browser check, generate the same fixture in AURA, save it to **Archive**, and reopen it. For Qwen-Image-Layered, use **Editor → Qwen-Image-Layered → Decompose into layers** and verify that the foreground moves independently and the new layers survive save and reopen.
 
@@ -202,7 +219,7 @@ After setup, keep the image and vision servers on loopback. A local Autopilot ru
 | Qwen Image 2.1 Turbo | Managed llama-swap discovery, native capabilities, and a 256 × 256 generation through `88411ef` with the original Turbo sampler. Editor painted-mask edits and Archive replay preserved the unpainted pixels. |
 | FLUX.2 klein 4B | A 256 × 256 generation and reference edit through direct `start klein` with outbound access blocked. Direct capabilities and one-model llama-swap discovery also passed. Editor painted-mask edits and Archive replay preserved the unpainted pixels. |
 | Z-Image-Turbo | A 1024 × 1024 sign read `GARDEN` and `花园` through llama-swap and Metal `88411ef` with outbound access blocked. The cold request took 139 seconds. The browser test generated and replayed a byte-identical PNG, then completed a local Autopilot run. [#226](https://github.com/rupertgermann/ai-image-aura/issues/226) |
-| MOSS-Image-SFT | Offline AURA Single Shot, Archive reopen, and one Autopilot iteration with local vision evaluation passed. The two 1152 × 864 image requests took 225.4 and 226.1 seconds. Two seed-42 640 × 448 native layout requests on Metal `1f84309` took 69.3 and 62.8 seconds. RADTAG was readable in both and the bicycle moved from right to left when the boxes were mirrored. The mirrored lettering spanned the canvas. Right-hand text-box placement remains open. [#228](https://github.com/rupertgermann/ai-image-aura/issues/228) |
+| MOSS-Image-SFT | With the `1f84309` Metal build and `moss-layout-v1`, both original [#228](https://github.com/rupertgermann/ai-image-aura/issues/228) posters put RADTAG and the bicycle on opposite sides without overlap. Generate took 74.0 s with text on the left and 63.2 s with text on the right at 640 × 448, seed 42, 20 steps. Plain Single Shot and one local Autopilot iteration with Qwen4 also passed at 1024 × 1024. |
 | Qwen-Image-Layered | The editor separated a 512 × 512 teapot image into two 320 × 320 RGBA layers in 140 seconds on Metal `88411ef` using the six-step default. The shadow stayed on the background. Both layers remained editable after saving a copy and reopening it from Archive. [#229](https://github.com/rupertgermann/ai-image-aura/issues/229) |
 | Krea 2 Turbo and FLUX 3 Image Klein | Real image output, including Krea filtering and FLUX 3 reference layouts, requires an authorized checkpoint. [#225](https://github.com/rupertgermann/ai-image-aura/issues/225) · [#224](https://github.com/rupertgermann/ai-image-aura/issues/224) |
 | Ideogram 4.6 dev | AURA generated and displayed a 512 × 512 PNG in 145.6 seconds with the native INT8 preset on Metal `1f84309`, including offline text and image screening. A [later eight-step comparison](https://github.com/rupertgermann/ai-image-aura/pull/262) produced identical PNGs with CPU and Metal screening in 157.48 and 77.05 seconds respectively. System load varied. BF16 on Apple Silicon and NF4 on CUDA or ROCm remain unverified. [#220](https://github.com/rupertgermann/ai-image-aura/issues/220) |
@@ -230,7 +247,7 @@ Select **Test connection** again. Restart without the override to return to the 
 
 The launcher uses `88411ef` for Qwen Image 2.1, FLUX.2, Z-Image, Krea, and Qwen-Image-Layered. Qwen Turbo uses that revision's flow schedule and its existing `max_shift` setting. FLUX 3, MOSS, MiniMax and native Ideogram use `1f84309`. Build the newer revision from source if you run macOS Sonoma. The published arm64 binary required macOS 26 on the Sonoma verification machine. [Legacy source](https://github.com/leejet/stable-diffusion.cpp/tree/88411ef1e0688ff2df1010aeeb5d92b2d8cea2be) · [Newer release](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1218-1f84309)
 
-New builds go under `$SD_HOME/builds/<revision>/<backend>/`. `setup` can also reuse an existing matching build under `$SD_HOME/stable-diffusion.cpp/build/`. Downloads use `$SD_HOME/models/.cache/<revision>/` and can reuse complete named files from `$SD_HOME/models/`. The same FLUX.2 VAE can serve FLUX.2, FLUX 3, MOSS, and native Ideogram. Krea and FLUX 3 share the Qwen3-VL-4B encoder. Native Ideogram can reuse the Qwen3-VL-8B encoder used by Qwen Image 2.1.
+New builds go under `$SD_HOME/builds/<revision>/<backend>/`. The patched MOSS build adds `-moss-layout-v1` to the revision directory and leaves the shared upstream binary intact. `setup` can also reuse an existing matching build under `$SD_HOME/stable-diffusion.cpp/build/`. Downloads use `$SD_HOME/models/.cache/<revision>/` and can reuse complete named files from `$SD_HOME/models/`. The same FLUX.2 VAE can serve FLUX.2, FLUX 3, MOSS, and native Ideogram. Krea and FLUX 3 share the Qwen3-VL-4B encoder. Native Ideogram can reuse the Qwen3-VL-8B encoder used by Qwen Image 2.1.
 
 For a failed Hugging Face transfer, retry `download` with the affected preset names. For a curl transfer, rerun the original command to resume its `.part` file. Each file gets up to five transfer attempts. An attempt times out if the connection takes more than 20 seconds to start or the download stays below 32 KiB/s for 45 seconds.
 

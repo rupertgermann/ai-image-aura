@@ -338,38 +338,46 @@ class Smoke:
         payload = {'prompt': 'A red rectangle on a pale cream background', 'width': size[0], 'height': size[1],
                    'seed': 42, 'qwen_image_layers': 2, 'batch_count': 1, 'output_format': 'png',
                    'ref_images': [base64.b64encode(source.read_bytes()).decode()]}
-        self.record('layers-request', payload)
+        images = self.native_images(prefix, 'layers', payload)
+        if [item.get('index') for item in images] != [0, 1, 2]:
+            raise ValueError('Expected reconstruction and two ordered editable images')
+        self.save_images('layers', images, size, count=3, rgba_from=1)
+
+    def native_images(self, prefix, name, payload):
+        self.record(name + '-request', payload)
         start = time.monotonic()
         job = self.json_call(prefix + '/sdcpp/v1/img_gen', payload)
         path = job.get('poll_url', '')
         if not re.fullmatch(r'/sdcpp/v1/jobs/[A-Za-z0-9_-]+', path):
-            raise ValueError(f'Unexpected Layered poll URL: {path!r}')
+            raise ValueError(f'Unexpected poll URL: {path!r}')
         for _ in range(1800):
             state = self.json_call(prefix + path)
             if state['status'] == 'completed':
-                images = state.get('result', {}).get('images', [])
-                if [item.get('index') for item in images] != [0, 1, 2]:
-                    raise ValueError('Expected reconstruction and two ordered editable images')
-                print(f'layers took {time.monotonic() - start:.1f} s', flush=True)
-                self.save_images('layers', images, size, count=3, rgba_from=1)
-                return
+                print(f'{name} took {time.monotonic() - start:.1f} s', flush=True)
+                return state.get('result', {}).get('images', [])
             if state['status'] not in ('queued', 'generating'):
-                raise ValueError(f'Layered job did not complete: {state}')
+                raise ValueError(f'{name} job did not complete: {state}')
             time.sleep(1)
-        raise ValueError('Layered job did not finish in 30 minutes')
+        raise ValueError(f'{name} job did not finish in 30 minutes')
 
-    def moss_layout(self, size):
+    def moss_layout(self, prefix, size):
+        # Reproduce #228 at 640 × 448. Mirror both boxes without changing their shape.
         width, height = size
-        text_box = [-height // 4, -(width * 7) // 16, height // 4, -width // 16]
-        bicycle_box = [-height // 3, width // 16, height // 3, (width * 7) // 16]
-        layout = {'summary': {'meta': ['poster'], 'canvas': 'single',
-                              'caption': 'A cream event teaser with dark navy RADTAG lettering and a red bicycle.'},
-                  'items': [{'label': 'text', 'caption': 'Bold uppercase letters', 'text': 'RADTAG', 'bbox': text_box},
-                            {'label': 'object', 'caption': 'A red bicycle, seen from the side', 'bbox': bicycle_box}],
-                  'bbox_coord_space': 'abs_centralized', 'bbox_format': 'yxyx'}
-        self.generate('layout', json.dumps(layout, ensure_ascii=False), size)
-        layout['items'][0]['bbox'], layout['items'][1]['bbox'] = bicycle_box, text_box
-        self.generate('layout-swapped', json.dumps(layout, ensure_ascii=False), size)
+        for name, direction in [('layout', 1), ('layout-swapped', -1)]:
+            def box(top, left, bottom, right):
+                if direction == -1:
+                    left, right = -right, -left
+                return [round(top * height / 448), round(left * width / 640),
+                        round(bottom * height / 448), round(right * width / 640)]
+
+            layout = {'summary': {'meta': ['poster'], 'canvas': 'single',
+                                  'caption': 'A cream event teaser with dark navy RADTAG lettering and a red bicycle.'},
+                      'items': [{'label': 'text', 'caption': 'Bold uppercase letters', 'text': 'RADTAG', 'bbox': box(-140, -300, 140, -40)},
+                                {'label': 'object', 'caption': 'A red bicycle, seen from the side', 'bbox': box(-155, 30, 155, 300)}],
+                      'bbox_coord_space': 'abs_centralized', 'bbox_format': 'yxyx'}
+            payload = {'prompt': json.dumps(layout, ensure_ascii=False), 'width': width, 'height': height,
+                       'seed': 42, 'batch_count': 1, 'output_format': 'png'}
+            self.save_images(name, self.native_images(prefix, name, payload), size)
 
     def run(self):
         print(f'Smoke outputs and repeatable requests in {self.output}', flush=True)
@@ -389,12 +397,12 @@ class Smoke:
                 raise ValueError(f'Browser origin {self.origin} is not allowed')
             if allow not in (self.origin, '*'):
                 print(f'Browser preflight for {self.origin} did not return the configured origin', flush=True)
+        prefix = '/upstream/' + self.model if model and model.get('owned_by') == 'llama-swap' else ''
         if self.model == 'qwen-image-layered':
-            prefix = '/upstream/' + self.model if model and model.get('owned_by') == 'llama-swap' else ''
             self.record('capabilities', self.json_call(prefix + '/sdcpp/v1/capabilities'))
             self.decompose(prefix)
         else:
-            default_size = '1216x832' if self.model == 'moss-image-sft' else '1024x1024'
+            default_size = '640x448' if self.model == 'moss-image-sft' else '1024x1024'
             size = tuple(int(side) for side in os.environ.get('SD_TEST_SIZE', default_size).split('x'))
             prompts = {
                 'z-image-turbo': 'A clean front-facing museum sign. Print exactly GARDEN on the first line and 花园 on the second line. White paper with large black text.',
@@ -403,7 +411,7 @@ class Smoke:
             prompt = prompts.get(self.model, 'A vivid red ceramic vase on a pale cream table, soft studio daylight.')
             image = self.generate('generation', prompt, size)
             if self.model == 'moss-image-sft':
-                self.moss_layout(size)
+                self.moss_layout(prefix, size)
             if self.model == 'qwen-image-2.1':
                 self.generate('rgba', 'This is an RGBA image with transparency. A ceramic mug with a transparent background.', size, alpha=True)
             if self.model in ('qwen-image-2.1', 'flux-2-klein-4b', 'flux-3-image-klein', 'minimax-h3-image', 'ideogram-4.6-dev'):

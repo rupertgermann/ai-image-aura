@@ -146,7 +146,7 @@ function ModelSpecificControls({
                 <option value="json">{moss ? 'Layout JSON' : 'Verbatim JSON'}</option>
             </select>
         </label>
-        {moss && promptMode === 'json' && <p className="field-relationship-note">Paste the complete MOSS layout into the prompt field. Its text and coordinates are sent as written.</p>}
+        {moss && promptMode === 'json' && <p className="field-relationship-note">Match the canvas to the layout in pixels. Use multiples of 16. Text and coordinates are sent as written.</p>}
         {ideogram && promptMode === 'json' && <label>
             JSON validation
             <select value={options.captionValidation ?? 'strict'} disabled={disabled} onChange={(event) => {
@@ -156,14 +156,15 @@ function ModelSpecificControls({
                 <option value="warn">Warnings</option>
             </select>
         </label>}
-        {ideogram && <>
+        {(ideogram || promptMode === 'json') &&
             <div className="image-model-options-grid">
-                <NumberField label="Width (px)" value={options.width} placeholder={sourceDimensions?.width.toString() ?? (hasSource ? 'Reference 1' : '1024')}
-                    min={256} max={8192} disabled={disabled} onChange={(width) => set({ width })} />
-                <NumberField label="Height (px)" value={options.height} placeholder={sourceDimensions?.height.toString() ?? (hasSource ? 'Reference 1' : '1024')}
-                    min={256} max={8192} disabled={disabled} onChange={(height) => set({ height })} />
+                <NumberField label="Width (px)" value={options.width} placeholder={moss ? undefined : sourceDimensions?.width.toString() ?? (hasSource ? 'Reference 1' : '1024')}
+                    min={moss ? 64 : 256} max={moss ? 4096 : 8192} step={16} disabled={disabled} onChange={(width) => set({ width })} />
+                <NumberField label="Height (px)" value={options.height} placeholder={moss ? undefined : sourceDimensions?.height.toString() ?? (hasSource ? 'Reference 1' : '1024')}
+                    min={moss ? 64 : 256} max={moss ? 4096 : 8192} step={16} disabled={disabled} onChange={(height) => set({ height })} />
                 <NumberField label="Seed" value={options.seed} placeholder="Random" min={0} max={Number.MAX_SAFE_INTEGER} disabled={disabled} onChange={(seed) => set({ seed })} />
-            </div>
+            </div>}
+        {ideogram && <>
             {features?.snapback && <>
                 <label>
                     <input type="checkbox" checked={snapbackEligible && (options.snapback ?? true)} disabled={disabled || !snapbackEligible}
