@@ -4,7 +4,7 @@ AURA AI is a local-first browser studio for generating images, editing layers an
 
 [Project website](https://rupertgermann.github.io/ai-image-aura/) · [Latest release](https://github.com/rupertgermann/ai-image-aura/releases/latest) · [Getting started](#getting-started) · [Model comparison](#supported-models) · [Documentation](#documentation)
 
-This guide follows `main`. A tagged release may have fewer models or controls.
+This guide follows `main`. See the [v0.4.0 release notes](https://github.com/rupertgermann/ai-image-aura/releases/tag/v0.4.0) and [local model test results](docs/local-image-server.md#real-weight-verification).
 
 ## Screens
 
@@ -132,7 +132,7 @@ hf download ideogram-ai/Ideogram-4.6-dev-Comfy diffusion_models/ideogram_4.6_int
 scripts/local-image-server.sh download all
 ```
 
-This installs both Qwen Image 2.1 checkpoints and the native Ideogram runtime. Qwen Image 2.1 Base and Turbo share one ID. Qwen-Image-Layered has its own ID. By default the server prefers Turbo. BF16 and NF4 are [alternative Ideogram runtimes](docs/local-image-server.md#install-a-screened-ideogram-runtime) with their own hardware requirements.
+This installs both Qwen Image 2.1 checkpoints and the native Ideogram runtime. Qwen Image 2.1 Base and Turbo share one ID. Qwen-Image-Layered has its own ID. By default the server prefers Turbo. AURA waits for Ideogram and its local screening models to load before submitting a request. The [real-image tests](docs/local-image-server.md#real-weight-verification) cover native INT8 on Metal. Testing the [BF16 and NF4 alternatives](docs/local-image-server.md#install-a-screened-ideogram-runtime) is deferred.
 
 For an interactive checklist, stop the running server first and run:
 
@@ -264,7 +264,7 @@ In **Single Shot**, choose an [image model](#supported-models), enter a prompt o
 
 - **Flare and Sunburst** offer Low, Medium (default), High, Extra high, Max and Auto quality. Choose Auto, 1024 × 1024, 1536 × 1024 or 1024 × 1536 and an Auto, Opaque or Transparent background. A single image can stream previews while it renders.
 - **Nano Banana Pro** offers 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9 and 21:9.
-- **Local generators** offer 1:1, 4:3, 3:4, 3:2, 2:3, 16:9 and 9:16, except Ideogram, which takes pixel dimensions. Qwen defaults to 768. Its Transparent option requests RGBA while preserving your original prompt. PNGs retain any alpha channel returned.
+- **Local generators** offer 1:1, 4:3, 3:4, 3:2, 2:3, 16:9 and 9:16, for ordinary text prompts. Ideogram and MOSS Layout JSON take pixel dimensions instead. Qwen defaults to 768. Its Transparent option requests RGBA while preserving your original prompt. PNGs retain any alpha channel returned.
 - **Local controls** include sampling steps, MOSS layouts, FLUX 3 bounding boxes and Ideogram captions, seed and adapters. [See the controls and examples](docs/local-image-server.md#local-model-controls). Configure local vision for ordinary FLUX 3 prompts even in Single Shot.
 
 #### Work with results
@@ -376,7 +376,7 @@ The app calls provider APIs directly from the browser.
 - OpenAI Autopilot reasoning uses `POST /v1/responses`
 - Google image generation and editing use Gemini `generateContent`
 - Google Autopilot reasoning uses Gemini `generateContent`
-- Local servers expose OpenAI-compatible generation and edit endpoints. Native structured requests, FLUX 3 masked edits and Qwen-Image-Layered use `/sdcpp/v1/img_gen` and poll the returned job. Settings discovers models through `/v1/models`.
+- Local servers expose OpenAI-compatible generation and edit endpoints. Native structured requests, supported local painted-mask edits and Qwen-Image-Layered use `/sdcpp/v1/img_gen` and poll the returned job. Settings discovers models through `/v1/models`.
 - Local vision uses `POST /v1/chat/completions` for Autopilot and FLUX 3 prompt expansion.
 - Local image requests send the selected model ID without an Authorization header or hosted-provider key
 - Shared image-model control facts drive UI choices, default values, validation, provider request mapping, reference limits, mask capability, streaming capability, and archive metadata
